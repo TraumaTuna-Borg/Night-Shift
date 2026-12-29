@@ -1,5 +1,5 @@
 import type { AddressInfo } from 'node:net';
-import { existsSync, mkdtempSync, readdirSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import sharp from 'sharp';
@@ -28,6 +28,16 @@ describe('grid', () => {
     const n = regrid(m, makeGrid(1000, 1000, 50));
     expect([n.fog[9 * 20 + 9], n.fog[10 * 20 + 10], n.fog.length]).toEqual(['0', '1', 400]);
     expect(n.tokens[0]).toMatchObject({ x: 15, y: 5 });
+  });
+  it('never uncovers hidden ground when squares get bigger, and keeps big tokens on the map', () => {
+    const m = blank(1000, 1000, 100);
+    m.fog = paintFog(m, 0, 0, 9, 9, true);
+    m.fog = paintFog(m, 0, 0, 0, 0, false);
+    m.tokens = [{ id: 't', charId: null, name: 'T', x: 7, y: 7, size: 3, hidden: false }];
+    const n = regrid(m, makeGrid(1000, 1000, 1000 / 3));
+    expect(n.fog).toBe('011111111');
+    expect(n.tokens[0]).toMatchObject({ x: 0, y: 0 });
+    expect(regrid(m, makeGrid(1000, 1000, 100, 3, 3)).fog.replaceAll('1', '').length).toBeLessThanOrEqual(4);
   });
   it('measures in squares of 2 m', () => {
     const t = (x: number, y: number, size = 1) => ({ x, y, size });
@@ -149,4 +159,12 @@ it('refuses bad uploads and cleans up deleted maps', async () => {
   await settle();
   expect(existsSync(join(dir, 'maps', id))).toBe(false);
   expect(gm.view).toMatchObject({ map: null, maps: [] });
+});
+
+it('starts even with a stray file in the maps folder', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'night-shift-'));
+  mkdirSync(join(dir, 'maps'));
+  writeFileSync(join(dir, 'maps', '.DS_Store'), 'x');
+  const app = createApp(join(dir, 'rooms.db'));
+  await app.close();
 });

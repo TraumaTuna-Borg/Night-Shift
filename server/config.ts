@@ -9,7 +9,7 @@ export function readConfig(env: Record<string, string | undefined>, root: string
   return {
     port: Number(env.PORT || 3000),
     databaseFile: env.DATABASE_FILE || (volume ? join(volume, 'rooms.db') : resolve(root, 'data/rooms.db')),
-    mapLimitMb: Number(env.MAP_LIMIT_MB || 300),
+    mapLimitMb: Number(env.MAP_LIMIT_MB) || 300,
     trustProxy: onRailway || !!env.TRUST_PROXY,
     // Without a volume, Railway wipes files on every deploy, and campaigns with them.
     storageProblem: onRailway && !volume && !env.DATABASE_FILE

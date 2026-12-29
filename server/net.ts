@@ -31,13 +31,36 @@ const newIce = (room: Room, name: string): Ice => {
   const saved = room.iceLibrary?.find((x) => x.name.toLowerCase() === name.toLowerCase()) ?? blankStats(name);
   return { ...saved, id: randomUUID(), rez: saved.rezMax, state: 'waiting', met: false, leftAt: null };
 };
-const dropFromTracker = (room: Room, ice: Ice) => {
+const dropFromTracker = (room: Room, ice: Ice) => removeFromTracker(room, trackerId(ice));
+
+/** If it was their turn, the next one in line goes. */
+export function removeFromTracker(room: Room, charId: string) {
   const t = room.tracker;
-  const i = t.entries.findIndex((x) => x.charId === trackerId(ice));
+  const i = t.entries.findIndex((x) => x.charId === charId);
   if (i === -1) return;
-  if (t.turn === trackerId(ice)) t.turn = t.entries[i + 1]?.charId ?? t.entries.find((x) => x.charId !== trackerId(ice))?.charId ?? null;
   t.entries.splice(i, 1);
-};
+  if (t.turn !== charId) return;
+  if (!t.entries.length) { t.turn = null; t.round = 0; return; }
+  if (i === t.entries.length) t.round++;
+  t.turn = t.entries[i % t.entries.length].charId;
+  newNetTurn(room, t.turn);
+}
+
+/** Highest first, with Black ICE above everyone. */
+export function sortTracker(room: Room) {
+  const isIce = (x: { charId: string }) => x.charId.startsWith('ice:');
+  const { entries } = room.tracker;
+  const top = Math.max(0, ...entries.filter((x) => !isIce(x)).map((x) => x.init)) + 1;
+  for (const x of entries) if (isIce(x)) x.init = top;
+  entries.sort((x, y) => Number(isIce(y)) - Number(isIce(x)) || y.init - x.init || y.tiebreak - x.tiebreak);
+}
+
+/** Adds Black ICE that was already chasing someone when initiative starts. */
+export function joinTracker(room: Room) {
+  for (const ice of (room.nets ?? []).flatMap(allIce)) {
+    if (ice.state === 'chasing') room.tracker.entries.push({ charId: trackerId(ice), name: ice.name, init: 0, tiebreak: 1001 });
+  }
+}
 
 /** Ends the run. The architecture resets, but players keep the map they uncovered. */
 export function endRun(room: Room, n: NetArch) {
@@ -55,7 +78,7 @@ export function newNetTurn(room: Room, charId: string) {
 }
 
 export function runNet(ctx: NetContext, a: NetAction): string | void {
-  const { room, die, refuse, gmOnly, owned, replace, log, check } = ctx;
+  const { room, die, refuse, gmOnly, owned, replace } = ctx;
   const net = (): NetArch => room.nets?.find((n) => n.id === a.netId && (ctx.me.isGm || n.shown)) ?? refuse('That architecture is gone.');
   const floorOf = (n: NetArch, id: string) => n.floors.find((f) => f.id === id) ?? refuse('That floor is gone.');
   const iceOf = (n: NetArch, id: string) => allIce(n).find((i) => i.id === id) ?? refuse('That Black ICE is gone.');
@@ -153,6 +176,10 @@ export function runNet(ctx: NetContext, a: NetAction): string | void {
 
   // ---- The run ----
   const n = net();
+  // Players shouldn't hear about an NPC's run in an architecture they can't see.
+  const secret = (id = n.run?.charId) => !n.shown && room.characters.find((x) => x.id === id)?.kind === 'npc';
+  const log: NetContext['log'] = (e) => ctx.log({ ...e, hidden: e.hidden || secret() });
+  const check: NetContext['check'] = (c, label, bits, o, words) => ctx.check(c, label, bits, { ...o, hidden: o.hidden || secret() }, words);
   const where = (ice: Ice) => ice.leftAt ?? n.floors.find((f) => f.ice.includes(ice))!.id;
 
   if (a.type === 'net.jackIn') {
@@ -191,11 +218,11 @@ export function runNet(ctx: NetContext, a: NetAction): string | void {
     if (ice.state !== 'chasing') refuse(`${ice.name} isn't in this fight.`);
     return ice;
   };
-  const hurtIce = (ice: Ice, dice: number, what: string) => {
+  const hurtIce = (ice: Ice, dice: number, what: string, hidden?: boolean) => {
     const r = rollDamage(dice, die);
     ice.rez = Math.max(0, ice.rez - r.total);
     if (!ice.rez) { ice.state = 'derezzed'; dropFromTracker(room, ice); }
-    log({ kind: 'roll', who: what, label: `hits ${ice.name}`, dice: r.dice, total: r.total, parts: 'REZ', outcome: ice.rez ? '' : `${ice.name} is derezzed`, tone: 'good' });
+    log({ kind: 'roll', who: what, label: `hits ${ice.name}`, dice: r.dice, total: r.total, parts: 'REZ', outcome: ice.rez ? '' : `${ice.name} is derezzed`, tone: 'good', hidden });
   };
   const blocked = (f: Floor) => f.kind === 'password' && !f.open;
 
@@ -230,10 +257,9 @@ export function runNet(ctx: NetContext, a: NetAction): string | void {
           spend();
           const { total } = roll('Pathfinder', boost('pathfinder'), null, o);
           const from = n.floors.indexOf(f);
-          for (let i = from + 1; i < n.floors.length && i <= from + total; i++) {
-            n.floors[i].seen = true;
-            if (blocked(n.floors[i]) && n.floors[i].dv > total) break;
-          }
+          // It stops at the first password it can't see past, starting with this floor's.
+          const stops = (x: Floor) => blocked(x) && x.dv > total;
+          for (let i = from + 1; i < n.floors.length && i <= from + total && !stops(n.floors[i - 1]); i++) n.floors[i].seen = true;
           return;
         }
         case 'cloak': spend(); run.cloak = roll('Cloak', boost('cloak'), null, o).total; return;
@@ -252,7 +278,7 @@ export function runNet(ctx: NetContext, a: NetAction): string | void {
           const d = rollCheck(slide ? ice.per : ice.def, die);
           const r = roll(slide ? `Slide from ${ice.name}` : `Zap at ${ice.name}`, [], d.total, o);
           if (!r.won) return;
-          if (!slide) return hurtIce(ice, 1, 'Zap');
+          if (!slide) return hurtIce(ice, 1, 'Zap', a.hidden);
           Object.assign(ice, { state: 'waiting', leftAt: f.id });
           dropFromTracker(room, ice);
           return arrive(next!);
@@ -287,13 +313,13 @@ export function runNet(ctx: NetContext, a: NetAction): string | void {
       }
       const o: RollOptions = { mod: a.mod, luck: a.luck, hidden: a.hidden };
       if (ice) {
-        if (roll(`${def.name} at ${ice.name}`, [['ATK', def.atk]], rollCheck(ice.def, die).total, o).won) hurtIce(ice, def.dice!, def.name);
+        if (roll(`${def.name} at ${ice.name}`, [['ATK', def.atk]], rollCheck(ice.def, die).total, o).won) hurtIce(ice, def.dice!, def.name, a.hidden);
         return;
       }
       // Enemy Netrunners aren't tracked here, so the GM compares the roll and applies the effect.
       roll(def.name, [['ATK', def.atk]], null, o);
       const r = def.dice ? rollDamage(def.dice, die) : null;
-      return log({ kind: 'roll', who: def.name, label: r ? 'brain damage if it hits' : 'if it hits', dice: r?.dice ?? [], total: r?.total ?? null, outcome: def.effect });
+      return log({ kind: 'roll', who: def.name, label: r ? 'brain damage if it hits' : 'if it hits', dice: r?.dice ?? [], total: r?.total ?? null, outcome: def.effect, hidden: a.hidden });
     }
     case 'net.deactivate': {
       const { p, def } = program(a.programId);
@@ -313,7 +339,7 @@ export function runNet(ctx: NetContext, a: NetAction): string | void {
       const c = room.characters.find((x) => x.id === r.charId)!;
       Object.assign(ice, { state: 'chasing', met: true, leftAt: null });
       const t = room.tracker;
-      if (t.entries.length) t.entries.unshift({ charId: trackerId(ice), name: ice.name, init: t.entries[0].init + 1, tiebreak: 1001 });
+      if (t.entries.length) { t.entries.push({ charId: trackerId(ice), name: ice.name, init: 0, tiebreak: 1001 }); sortTracker(room); }
       const speed = c.programs.filter((p) => p.state === 'on' && PROGRAMS.find((d) => d.key === p.key)?.boosts === 'speed').length * 2;
       const theirs = rollCheck(ice.spd, die);
       const mine = rollCheck(c.roleRank + speed - woundPenalty(c) + injuryPenalty(c), die);
@@ -353,10 +379,11 @@ export function runNet(ctx: NetContext, a: NetAction): string | void {
     }
     const armor = c.programs.some((p) => p.key === 'armor' && p.state === 'on') ? 4 : 0;
     const lost = Math.max(0, r.total - armor);
-    if (lost) replace({ ...c, hp: c.hp - lost });
+    const dying = c.hp < 1 && lost > 0;
+    if (lost) replace({ ...c, hp: c.hp - lost, deathPenalty: c.deathPenalty + (dying ? 1 : 0) });
     log({
       kind: 'roll', who: ice.name, label: r.dice.length ? `burns ${c.name}'s brain` : `hits ${c.name}`, dice: r.dice, total: r.dice.length ? lost : null, tone: 'bad',
-      parts: armor && r.dice.length ? 'Armor −4' : '', outcome: [ice.effect, c.hp - lost < 1 ? 'Mortally wounded' : ''].filter(Boolean).join('. '),
+      parts: armor && r.dice.length ? 'Armor −4' : '', outcome: [ice.effect, dying ? 'Death save penalty +1. Add a critical injury too' : c.hp - lost < 1 ? 'Mortally wounded' : ''].filter(Boolean).join('. '),
     });
   }
 }

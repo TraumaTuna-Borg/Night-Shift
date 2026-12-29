@@ -24,7 +24,7 @@ export function openMapFiles(dir: string, limitBytes: number) {
   mkdirSync(dir, { recursive: true });
   const folder = (id: string) => join(dir, id);
   let used = 0;
-  for (const id of readdirSync(dir)) for (const f of readdirSync(folder(id))) used += statSync(join(folder(id), f)).size;
+  for (const d of readdirSync(dir, { withFileTypes: true })) if (d.isDirectory()) for (const f of readdirSync(folder(d.name))) used += statSync(join(folder(d.name), f)).size;
   let queue: Promise<unknown> = Promise.resolve(); // one picture at a time, to keep memory low
 
   const cut = async (image: Buffer, name: string): Promise<GameMap> => {

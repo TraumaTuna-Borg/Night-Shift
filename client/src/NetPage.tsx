@@ -182,7 +182,8 @@ function Run({ view, net, send, roll }: { view: RoomView; net: NetView; send: Se
             if (on || p.state === 'derezzed') return <button key={p.id} aria-pressed={on} disabled={spent} title={d.effect} onClick={() => send({ type: 'net.deactivate', netId, programId: p.id })}>Stop {d.name}, {on ? `${p.rez} REZ` : 'derezzed'}</button>;
             const needs = d.kind === 'antiprogram' && !target;
             return <button key={p.id} disabled={spent || needs || run.activated.includes(p.id) || (d.kind === 'defender' && run.used.includes(p.id))} title={d.effect}
-              onClick={() => roll((o) => ({ type: 'net.activate', netId, programId: p.id, iceId: target?.id, mod: o.mod, luck: o.luck, hidden: o.hidden }))}>
+              onClick={() => (stays(d) ? void send({ type: 'net.activate', netId, programId: p.id }) // no roll, so keep the next check's settings
+                : roll((o) => ({ type: 'net.activate', netId, programId: p.id, iceId: target?.id, mod: o.mod, luck: o.luck, hidden: o.hidden })))}>
               {stays(d) ? `Run ${d.name}` : d.kind === 'antiprogram' && target ? `${d.name} at ${target.name}` : d.name}</button>;
           })}
         </div>

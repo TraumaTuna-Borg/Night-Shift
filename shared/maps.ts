@@ -46,8 +46,15 @@ export function regrid(map: GameMap, grid: Grid): GameMap {
     fog += map.fog[from(y, grid.oy, old.oy, old.rows) * old.cols + from(x, grid.ox, old.ox, old.cols)];
   }
   const to = (i: number, o: number, newO: number, max: number) => clamp(Math.floor((old.size * (i + 0.5) + o - newO) / grid.size), 0, max - 1);
-  const tokens = map.tokens.map((t) => ({ ...t, x: to(t.x, old.ox, grid.ox, grid.cols), y: to(t.y, old.oy, grid.oy, grid.rows) }));
-  return { ...map, grid, fog, tokens };
+  // A bigger square can cover several old ones. If any was hidden, it stays hidden.
+  const cells = [...fog];
+  for (let y = 0; y < old.rows; y++) for (let x = 0; x < old.cols; x++) {
+    if (map.fog[y * old.cols + x] === '0') cells[to(y, old.oy, grid.oy, grid.rows) * grid.cols + to(x, old.ox, grid.ox, grid.cols)] = '0';
+  }
+  const tokens = map.tokens.map((t) => ({
+    ...t, x: Math.min(to(t.x, old.ox, grid.ox, grid.cols), Math.max(0, grid.cols - t.size)), y: Math.min(to(t.y, old.oy, grid.oy, grid.rows), Math.max(0, grid.rows - t.size)),
+  }));
+  return { ...map, grid, fog: cells.join(''), tokens };
 }
 
 export function paintFog(map: GameMap, x0: number, y0: number, x1: number, y1: number, reveal: boolean): string {

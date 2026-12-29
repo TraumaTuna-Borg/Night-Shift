@@ -26,3 +26,7 @@ it('refuses new rooms on Railway without a volume', async () => {
   expect(await (await fetch(`${base}/api/health`)).json()).toEqual({ ok: true, storage: 'missing' });
   await app.close();
 });
+
+it('falls back to the normal map limit when the setting is not a number', () => {
+  expect(readConfig({ MAP_LIMIT_MB: '300 MB' }, '/app').mapLimitMb).toBe(300);
+});

@@ -11,7 +11,7 @@ import {
 import type { Ack, Action, Character, LogEntry, Member, RollOptions, RoomView, Tracker } from '../shared/types.ts';
 import type { IceStats, NetArch } from '../shared/net.ts';
 import { tileKeys } from './maps.ts';
-import { endRun, netViews, newNetTurn, runNet, type NetAction } from './net.ts';
+import { endRun, joinTracker, netViews, newNetTurn, removeFromTracker, runNet, sortTracker, type NetAction } from './net.ts';
 
 export interface StoredMember extends Member { tokenHash: string }
 export interface Room {
@@ -122,7 +122,7 @@ function run(room: Room, me: Member, a: Action, die: Die): string | void {
       room.characters = room.characters.filter((x) => x.id !== c.id);
       for (const n of room.nets ?? []) if (n.run?.charId === c.id) endRun(room, n);
       for (const m of room.maps ?? []) m.tokens = m.tokens.filter((t) => t.charId !== c.id);
-      return removeFromTracker(room.tracker, c.id);
+      return removeFromTracker(room, c.id);
     }
     case 'char.adjustHp': {
       const c = owned(a.id);
@@ -332,8 +332,10 @@ function run(room: Room, me: Member, a: Action, die: Die): string | void {
       const d = die(10);
       const old = room.tracker.entries.find((t) => t.charId === c.id);
       const entry = { charId: c.id, name: c.name, init: ref + d, tiebreak: die(1000) };
+      const first = !room.tracker.entries.length;
       if (old) Object.assign(old, entry); else room.tracker.entries.push(entry);
-      room.tracker.entries.sort((x, y) => y.init - x.init || y.tiebreak - x.tiebreak);
+      if (first) joinTracker(room);
+      sortTracker(room);
       return log({ kind: 'init', who: c.name, label: 'Initiative', dice: [d], total: ref + d, parts: `REF +${ref}`, npc: c.kind === 'npc', hidden: a.hidden });
     }
 
@@ -365,20 +367,10 @@ function run(room: Room, me: Member, a: Action, die: Die): string | void {
       newNetTurn(room, t.turn);
       return;
     }
-    case 'tracker.remove': gmOnly(); return removeFromTracker(room.tracker, a.charId);
+    case 'tracker.remove': gmOnly(); return removeFromTracker(room, a.charId);
     case 'tracker.clear': gmOnly(); room.tracker = { round: 0, turn: null, entries: [] }; return;
     default: return refuse('Unknown action.');
   }
-}
-
-function removeFromTracker(t: Tracker, charId: string) {
-  const i = t.entries.findIndex((x) => x.charId === charId);
-  if (i === -1) return;
-  t.entries.splice(i, 1);
-  if (t.turn !== charId) return;
-  if (i < t.entries.length) t.turn = t.entries[i].charId;
-  else if (t.entries.length) { t.turn = t.entries[0].charId; t.round++; }
-  else { t.turn = null; t.round = 0; }
 }
 
 function mapFor(room: Room, me: Member): MapView | null {

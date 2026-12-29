@@ -179,3 +179,83 @@ it('ends the run when the character is deleted, and opens old sheets', () => {
   expect(upgradeCharacter(old as never)).toMatchObject({ programs: [], deckSlots: 7 });
   expect(new Set(PROGRAMS.map((p) => p.key)).size).toBe(PROGRAMS.length);
 });
+
+it('refills NET Actions when Black ICE leaves on its own turn', () => {
+  room.tracker = { entries: [{ charId: 'vex', name: 'Vex', init: 12, tiebreak: 1 }], turn: 'vex', round: 1 };
+  toIce(2, 5);
+  go(gm, { type: 'tracker.next' }); // back to the top: Hound
+  run().actions = 1;
+  use('slide', { iceId: ice()[0].id, by: -1 }, 2, 9);
+  expect(room.tracker).toMatchObject({ turn: 'vex', entries: [{ charId: 'vex' }] });
+  expect(run().actions).toBe(3);
+});
+
+it('puts chasing Black ICE at the top when initiative starts later', () => {
+  toIce(2, 5);
+  go(pat, { type: 'roll.init', id: 'vex' }, 4, 1);
+  expect(room.tracker.entries.map((e) => e.name)).toEqual(['Hound', 'Vex']);
+  const fast = go(gm, { type: 'char.create', kind: 'npc', name: 'Fast' })!;
+  go(gm, { type: 'roll.init', id: fast }, 10, 1);
+  expect(room.tracker.entries.map((e) => [e.name, e.init])).toEqual([['Hound', 16], ['Fast', 15], ['Vex', 9]]);
+});
+
+it('stops Pathfinder at the password on this floor', () => {
+  jackIn();
+  go(pat, { type: 'net.move', netId, by: 1 });
+  use('pathfinder', {}, 5);
+  expect(net().floors.map((f) => f.seen)).toEqual([true, true, false, false]);
+  use('pathfinder', {}, 6);
+  expect(net().floors.map((f) => f.seen)).toEqual([true, true, true, true]);
+});
+
+it("keeps an NPC's private run and hidden rolls out of the players' log", () => {
+  const id = go(gm, { type: 'char.create', kind: 'npc', name: 'Ghost' })!;
+  go(gm, { type: 'char.update', id, patch: { role: 'Netrunner', roleRank: 4 } });
+  go(gm, { type: 'row.add', id, list: 'programs', row: { key: 'sword' } });
+  go(gm, { type: 'net.jackIn', netId, charId: id });
+  expect(view().log).toEqual([]);
+  go(gm, { type: 'net.jackOut', netId, safe: true });
+  open();
+  go(gm, { type: 'net.jackIn', netId, charId: id });
+  net().floors[1].open = true;
+  go(gm, { type: 'net.move', netId, by: 1 }); go(gm, { type: 'net.move', netId, by: 1 }, 2, 5);
+  const before = view().log.length;
+  go(gm, { type: 'net.ability', netId, ability: 'zap', iceId: ice()[0].id, hidden: true }, 2, 9, 3);
+  expect(ice()[0].rez).toBe(17);
+  expect(view().log).toHaveLength(before);
+});
+
+it('makes death saves harder when a dying Netrunner takes brain damage', () => {
+  toIce(2, 5);
+  room.characters[0] = { ...vex(), hp: 0 };
+  go(gm, { type: 'net.iceAttack', netId, iceId: ice()[0].id }, 9, 2, 3, 3);
+  expect(vex()).toMatchObject({ hp: -6, deathPenalty: 1 });
+});
+
+it('survives thousands of random actions', () => {
+  open();
+  const pick = <T,>(l: T[]) => l[l.length ? cryptoDie(l.length) - 1 : 0];
+  const kinds = ['net.move', 'net.move', 'net.move', 'net.ability', 'net.ability', 'net.activate', 'net.deactivate', 'net.jackIn', 'net.jackOut', 'net.newTurn', 'net.newTurn', 'net.iceAttack', 'net.operate', 'net.iceSet',
+    'net.floorSet', 'net.iceAdd', 'net.iceRemove', 'net.set', 'net.forget', 'tracker.next', 'tracker.clear', 'tracker.remove', 'roll.init', 'net.floorMove'];
+  let ran = 0;
+  for (let i = 0; i < 6000; i++) {
+    if (vex().hp < 1) room.characters[0] = { ...vex(), hp: 35 };
+    const type = pick(kinds);
+    const a = {
+      type, netId, by: pick([-1, 1, 1]), ability: pick(['backdoor', 'eyedee', 'control', 'pathfinder', 'cloak', 'virus', 'zap', 'slide']), iceId: pick(ice())?.id, charId: type === 'tracker.remove' ? pick(room.tracker.entries)?.charId : 'vex', id: 'vex',
+      programId: pick(vex().programs).id, floorId: pick(net().floors).id, safe: pick([true, false]), shown: true, name: pick(['Hound', 'Wolf']), dv: 5, stats: pick<object>([HOUND, { rezMax: 3 }, { target: 'program' }]),
+    };
+    const next = structuredClone(room);
+    if (!act(next, pick([gm, pat]), a as unknown as Action, cryptoDie).ok) continue;
+    room = next; ran++;
+    const t = room.tracker;
+    expect(t.turn === null || t.entries.some((e) => e.charId === t.turn)).toBe(true);
+    const onTracker = t.entries.filter((e) => e.charId.startsWith('ice:')).map((e) => e.charId.slice(4));
+    expect(new Set(onTracker).size).toBe(onTracker.length);
+    for (const x of onTracker) expect(ice().find((y) => y.id === x)?.state).toBe('chasing');
+    if (net().run) expect(net().floors.find((f) => f.id === run().at)?.seen !== undefined && run().actions >= 0).toBe(true);
+    else expect(ice().every((x) => x.state === 'waiting' && x.rez === x.rezMax)).toBe(true);
+    for (const n of view().nets) { expect(n.floors.every((f) => f.dv === 0)).toBe(true); expect(n.ice.every((x) => x.rez === 0 && x.atk === 0 && x.effect === '')).toBe(true); }
+  }
+  expect(ran).toBeGreaterThan(1000);
+});
