@@ -21,13 +21,15 @@ function limiter(max: number, windowMs: number) {
   return (key: string) => { const n = (hits.get(key) ?? 0) + 1; hits.set(key, n); return n <= max; };
 }
 
-export function createApp(dbFile: string, staticDir?: string) {
+export interface AppOptions { staticDir?: string; trustProxy?: boolean; storageProblem?: string | null }
+
+export function createApp(dbFile: string, { staticDir, trustProxy, storageProblem }: AppOptions = {}) {
   const store = openStore(dbFile);
   const app = express();
   const http = createServer(app);
   const io = new Server(http, { maxHttpBufferSize: 250_000 });
 
-  if (process.env.TRUST_PROXY) app.set('trust proxy', 1);
+  if (trustProxy) app.set('trust proxy', 1);
   app.disable('x-powered-by');
   app.use((_req, res, next) => {
     res.set({ 'X-Content-Type-Options': 'nosniff', 'X-Frame-Options': 'DENY', 'Referrer-Policy': 'no-referrer' });
@@ -48,7 +50,9 @@ export function createApp(dbFile: string, staticDir?: string) {
     if (allowed(req.ip ?? '')) next(); else res.status(429).json({ error: 'Too many requests. Wait a minute.' });
   });
   const mayCreate = limiter(20, 60_000);
+  app.get('/api/health', (_req, res) => void res.json({ ok: true, storage: storageProblem ? 'missing' : 'ready' }));
   app.post('/api/rooms', (req, res) => {
+    if (storageProblem) return void res.status(503).json({ error: storageProblem });
     if (!mayCreate(req.ip ?? '')) return void res.status(429).json({ error: 'Too many new rooms. Wait a minute.' });
     const name = clean(req.body?.name, 40);
     const roomName = clean(req.body?.roomName, 60);

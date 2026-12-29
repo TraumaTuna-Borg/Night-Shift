@@ -13,14 +13,25 @@ Install Node.js 22.13 or newer from https://nodejs.org, then in this folder:
 
 Open http://localhost:3000. Rooms are saved in `data/rooms.db`; back that file up to keep your campaign.
 
-For friends to join over the internet, the app has to run on a host that supports WebSockets and keeps
-files on disk between restarts, served over HTTPS.
+## Put it online with Railway
+
+1. At https://railway.com, create a project from this GitHub repository. No build settings are needed.
+2. Attach a volume to the service with the mount path `/data`, then deploy. Campaigns are saved there.
+3. In the service's Settings, under Networking, choose Generate Domain. That address is your permanent link.
+
+Until a volume is attached, the app refuses to create rooms, because Railway would erase them on the next
+deploy. `/api/health` shows `"storage":"ready"` once it is set up. Each push to `main` redeploys the app and
+disconnects players for a moment.
+
+Any other host works too if it supports WebSockets and HTTPS and keeps files between restarts.
+
+## Settings
 
 | Variable | Default | Use |
 |---|---|---|
 | `PORT` | `3000` | Port to listen on |
-| `DATABASE_FILE` | `data/rooms.db` | Where rooms are saved |
-| `TRUST_PROXY` | off | Set to `1` behind a hosting proxy, so rate limits see real visitor addresses |
+| `DATABASE_FILE` | `data/rooms.db`, or the Railway volume | Where rooms are saved |
+| `TRUST_PROXY` | off, or on with Railway | Set to `1` behind a hosting proxy, so rate limits see real visitor addresses |
 
 ## Work on it
 
