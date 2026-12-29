@@ -42,6 +42,9 @@ Any other host works too if it supports WebSockets and HTTPS and keeps files bet
 It uses a throwaway database. Before the first run, download its browser with `npx playwright install chromium`.
 Add `-- --headed` to watch it.
 
+GitHub runs all of these on every push to `main` and on pull requests. Results are under the repository's Actions tab, with
+screenshots attached when a browser test fails.
+
 - `shared/rules.ts`: every game rule, as plain functions
 - `shared/data.ts`: stats, skills and the legal notice
 - `server/game.ts`: who may do what, and what each person may see
