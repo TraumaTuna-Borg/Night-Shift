@@ -1,4 +1,6 @@
 import type { Stat } from './data.ts';
+import type { Encounter, Time, Zone } from './encounters.ts';
+import type { Market } from './market.ts';
 
 export interface Armor { name: string; sp: number; maxSp: number }
 export interface Weapon { id: string; name: string; skill: string; dice: number; rof: number; ammo: number; mag: number; notes: string;
@@ -77,6 +79,10 @@ export interface RoomView {
   locked: boolean;
   /** Empty for players. */
   gmNotes: string;
+  /** Null for players until the GM shares it. */
+  market: Market | null;
+  /** Empty for players. Newest first. */
+  encounters: Encounter[];
 }
 
 export interface RollOptions { mod?: number; luck?: number; dv?: number | null; hidden?: boolean; distance?: number | null }
@@ -94,6 +100,13 @@ export type Action =
   | { type: 'member.remove'; id: string }
   | { type: 'room.lock'; locked: boolean }
   | { type: 'room.notes'; text: string }
+  | { type: 'market.roll' }
+  | { type: 'market.share'; shared: boolean }
+  | { type: 'market.edit'; itemId: string; name?: string; price?: number | null }
+  | { type: 'market.remove'; itemId: string }
+  | { type: 'market.clear' }
+  | { type: 'encounter.roll'; time: Time; zone: Zone; players: number }
+  | { type: 'encounter.clear' }
   | { type: 'char.assign'; id: string; ownerId: string | null }
   | { type: 'char.refreshLuck'; id: string }
   | ({ type: 'roll.skill'; id: string; skill: string } & RollOptions)

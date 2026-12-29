@@ -62,6 +62,9 @@ export function Crew({ view, send, selected, hidden, onSelect }: {
         )}
         {!me.isGm && tracker.turn && mine.has(tracker.turn) && <p className="yourturn" role="status">It's your turn.</p>}
       </section>
+      {!me.isGm && view.market && (
+        <section><button aria-pressed={selected === 'market'} className="row" onClick={() => onSelect('market')}>Night Market is open</button></section>
+      )}
       <section>
         <h2>Crew</h2>
         {pcs.length > 0 && <ul className="list">{pcs.map(row)}</ul>}
@@ -73,7 +76,15 @@ export function Crew({ view, send, selected, hidden, onSelect }: {
       </section>
       {me.isGm && (
         <section>
-          <button aria-pressed={selected === 'notes'} className="row" onClick={() => onSelect('notes')}>GM notes</button>
+          <h2>GM tools</h2>
+          <div className="list">
+            <button aria-pressed={selected === 'notes'} className="row" onClick={() => onSelect('notes')}>GM notes</button>
+            <button aria-pressed={selected === 'tools'} className="row" onClick={() => onSelect('tools')}>Night Market and encounters</button>
+          </div>
+        </section>
+      )}
+      {me.isGm && (
+        <section>
           <h2>NPCs</h2>
           {npcs.length > 0 ? <ul className="list">{npcs.map(row)}</ul> : <p className="muted">Only you can see these sheets.</p>}
           <Add label="New NPC" onAdd={async (name) => {

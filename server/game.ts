@@ -1,5 +1,7 @@
 import { randomInt, randomUUID } from 'node:crypto';
 import { AUTOFIRE_ROUNDS, autofireMultiplier, rangeDv, RANGES } from '../shared/combat.ts';
+import { rollEncounter, TIMES, ZONES, type Encounter } from '../shared/encounters.ts';
+import { rollMarket, type Market } from '../shared/market.ts';
 import { STATS } from '../shared/data.ts';
 import {
   applyDamage, attackPenalty, beatsDv, deathSavePenalty, injuryPenalty, rollInjury, effectiveStat, findSkill, freshCopy, maxHp, newCharacter, nextName, patchCharacter, rollCheck, rollDamage,
@@ -18,11 +20,14 @@ export interface Room {
   // Optional: rooms saved by the first version don't have these.
   locked?: boolean;
   gmNotes?: string;
+  market?: Market | null;
+  encounters?: Encounter[];
 }
 
 const LOG_LIMIT = 200;
 const CHARACTER_LIMIT = 150;
 const NOTES_LIMIT = 50_000;
+const ENCOUNTER_LIMIT = 10;
 export const cryptoDie: Die = (sides) => randomInt(1, sides + 1);
 
 class Refused extends Error {}
@@ -143,6 +148,26 @@ function run(room: Room, me: Member, a: Action, die: Die): string | void {
       room.gmNotes = a.text;
       return;
     }
+    case 'market.roll': gmOnly(); room.market = rollMarket(die, randomUUID); return;
+    case 'market.clear': gmOnly(); room.market = null; return;
+    case 'market.share': case 'market.edit': case 'market.remove': {
+      gmOnly();
+      const m = room.market ?? refuse('Roll a market first.');
+      if (a.type === 'market.share') { m.shared = a.shared === true; return; }
+      const item = m.items.find((i) => i.id === a.itemId) ?? refuse('That item is already gone.');
+      if (a.type === 'market.remove') { m.items = m.items.filter((i) => i !== item); return; }
+      if (typeof a.name === 'string') item.name = a.name.trim().slice(0, 80) || item.name;
+      if (a.price !== undefined) item.price = a.price === null ? null : small(a.price, 0, 9_999_999);
+      return;
+    }
+    case 'encounter.roll': {
+      gmOnly();
+      if (!TIMES.includes(a.time) || !ZONES.includes(a.zone)) refuse('Pick a time and an area.');
+      const e = rollEncounter(a.time, a.zone, small(a.players, 1, 12) || 1, die, randomUUID());
+      room.encounters = [e, ...(room.encounters ?? [])].slice(0, ENCOUNTER_LIMIT);
+      return;
+    }
+    case 'encounter.clear': gmOnly(); room.encounters = []; return;
     case 'char.assign': {
       gmOnly();
       const c = owned(a.id);
@@ -299,6 +324,8 @@ export function viewFor(room: Room, me: Member, online: Set<string>): RoomView {
       .map((c) => ({ id: c.id, ownerId: c.ownerId, name: c.name, role: c.role, hp: c.hp, maxHp: maxHp(c.stats) })),
     tracker: room.tracker,
     locked: !!room.locked,
+    market: room.market && (me.isGm || room.market.shared) ? room.market : null,
+    encounters: me.isGm ? (room.encounters ?? []) : [],
     gmNotes: me.isGm ? (room.gmNotes ?? '') : '',
     log: me.isGm ? room.log : room.log.filter((e) => !e.hidden).map((e) => {
       const { autofire, ...rest } = e;

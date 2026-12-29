@@ -5,6 +5,7 @@ import { Dice } from './Dice.tsx';
 import { Crew } from './Crew.tsx';
 import { api, forgetToken, loadToken, saveToken } from './session.ts';
 import { Sheet } from './Sheet.tsx';
+import { GmTools, PlayerMarket } from './GmTools.tsx';
 import { GmNotes } from './GmNotes.tsx';
 
 export type Send = (a: Action) => Promise<Ack>;
@@ -99,6 +100,8 @@ function Table({ view, send, token, live }: { view: RoomView; send: Send; token:
   const [next, setNext] = useState<NextRoll>(CLEAR);
   const [copied, setCopied] = useState('');
   const showNotes = view.me.isGm && picked === 'notes';
+  const showTools = view.me.isGm && picked === 'tools';
+  const market = !view.me.isGm && picked === 'market' ? view.market : null;
   const char = view.characters.find((c) => c.id === picked) ?? view.characters.find((c) => c.ownerId === view.me.id) ?? view.characters[0];
 
   /** On phones, a roll made from the sheet switches to the Dice tab to show the result. */
@@ -129,10 +132,12 @@ function Table({ view, send, token, live }: { view: RoomView; send: Send; token:
           {copied === 'mine' ? 'Private link copied' : 'Copy my private link'}
         </button>
       </header>
-      <Crew view={view} send={send} selected={showNotes ? 'notes' : char?.id} hidden={next.hidden}
+      <Crew view={view} send={send} selected={showNotes ? 'notes' : showTools ? 'tools' : market ? 'market' : char?.id} hidden={next.hidden}
         onSelect={(id) => { setPicked(id); setTab('sheet'); }} />
       <main className="sheet">
         {showNotes ? <GmNotes text={view.gmNotes} send={send} />
+          : showTools ? <GmTools view={view} send={send} />
+          : market ? <PlayerMarket market={market} />
           : char ? <Sheet key={char.id} c={char} view={view} send={sendFromSheet} roll={roll} hidden={next.hidden} />
           : <div className="empty"><h2>No character yet</h2><p>Name one under Crew to get a blank sheet.</p></div>}
       </main>

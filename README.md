@@ -64,6 +64,12 @@ moves that seat to another device. Anyone with that link can act as you.
   MOVE, ranged or melee attacks and death saves, and triple headshot damage. Penalties that depend on the situation (one hand, speech,
   sight, hearing, moving over 4 m) are reminders: use the Modifier box.
 
+## GM generators
+
+"Night Market and encounters" under GM tools rolls both. A market stays private until you tick "Show to players", and you can
+rename, reprice or remove anything in it. It doesn't take payment, so players adjust their own eurobucks. Encounters are only shown
+to the GM. They are short summaries that name the rulebook stat block to use, because the policy doesn't allow including the stats.
+
 Not automated: role abilities, suppressive fire, shotgun shells, explosions and netrunning.
 
 ## Legal
