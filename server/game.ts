@@ -9,7 +9,9 @@ import {
   rollDeathSave, rollExpression, ROW_LIMIT, woundPenalty, type Die,
 } from '../shared/rules.ts';
 import type { Ack, Action, Character, LogEntry, Member, RollOptions, RoomView, Tracker } from '../shared/types.ts';
+import type { IceStats, NetArch } from '../shared/net.ts';
 import { tileKeys } from './maps.ts';
+import { endRun, netViews, newNetTurn, runNet, type NetAction } from './net.ts';
 
 export interface StoredMember extends Member { tokenHash: string }
 export interface Room {
@@ -27,6 +29,8 @@ export interface Room {
   maps?: GameMap[];
   gmMap?: string | null;
   shownMap?: string | null;
+  nets?: NetArch[];
+  iceLibrary?: IceStats[];
 }
 
 const LOG_LIMIT = 200;
@@ -74,7 +78,7 @@ function run(room: Room, me: Member, a: Action, die: Die): string | void {
     if (room.log.length > LOG_LIMIT) room.log.splice(0, room.log.length - LOG_LIMIT);
   };
 
-  const check = (c: Character, label: string, bits: [string, number][], o: RollOptions, atRange = '') => {
+  const check = (c: Character, label: string, bits: [string, number][], o: RollOptions, atRange = '', words?: [string, string]) => {
     const luck = small(o.luck, 0, 20);
     if (luck > c.luck) refuse(`${c.name} only has ${c.luck} LUCK left.`);
     const all: [string, number][] = [
@@ -89,7 +93,7 @@ function run(room: Room, me: Member, a: Action, die: Die): string | void {
     log({
       kind: 'check', who: c.name, label, dice: r.dice, total: r.total, npc: c.kind === 'npc', hidden: o.hidden,
       parts: shown.map(([n, v]) => `${n} ${v < 0 ? '−' : '+'}${Math.abs(v)}`).join('  '),
-      outcome: [crit, won === null ? '' : `${won ? 'Beats' : 'Fails'} DV ${dv}${atRange}`].filter(Boolean).join(' · '),
+      outcome: [crit, won === null ? '' : words ? words[won ? 0 : 1] : `${won ? 'Beats' : 'Fails'} DV ${dv}${atRange}`].filter(Boolean).join(' · '),
       tone: won === null ? (r.crit === 'success' ? 'good' : r.crit === 'failure' ? 'bad' : 'neutral') : won ? 'good' : 'bad',
     });
     return { total: r.total, dv, won };
@@ -98,6 +102,10 @@ function run(room: Room, me: Member, a: Action, die: Die): string | void {
     const s = findSkill(c, skillId) ?? refuse('That skill is not on this sheet.');
     return { name: s.name, bits: [[s.stat, effectiveStat(c, s.stat)], [s.name, s.level]] as [string, number][] };
   };
+
+  if (typeof a.type === 'string' && a.type.startsWith('net.')) {
+    return runNet({ room, me, die, refuse, gmOnly, owned, replace, log, check: (c, label, bits, o, words) => check(c, label, bits, o, '', words) }, a as NetAction);
+  }
 
   switch (a.type) {
     case 'char.create': {
@@ -112,6 +120,7 @@ function run(room: Room, me: Member, a: Action, die: Die): string | void {
     case 'char.delete': {
       const c = owned(a.id);
       room.characters = room.characters.filter((x) => x.id !== c.id);
+      for (const n of room.nets ?? []) if (n.run?.charId === c.id) endRun(room, n);
       for (const m of room.maps ?? []) m.tokens = m.tokens.filter((t) => t.charId !== c.id);
       return removeFromTracker(room.tracker, c.id);
     }
@@ -121,7 +130,7 @@ function run(room: Room, me: Member, a: Action, die: Die): string | void {
     }
     case 'row.add': case 'row.set': case 'row.remove': {
       const c = owned(a.id);
-      if (!['weapons', 'cyberware', 'customSkills', 'critInjuries'].includes(a.list)) refuse('Unknown list.');
+      if (!['weapons', 'cyberware', 'customSkills', 'critInjuries', 'programs'].includes(a.list)) refuse('Unknown list.');
       const old: { id: string }[] = c[a.list];
       if (a.type === 'row.add') {
         if (old.length >= ROW_LIMIT) refuse('That list is full.');
@@ -353,6 +362,7 @@ function run(room: Room, me: Member, a: Action, die: Die): string | void {
       if (i === -1) { t.turn = t.entries[0].charId; t.round = Math.max(1, t.round); }
       else if (i === t.entries.length - 1) { t.turn = t.entries[0].charId; t.round++; }
       else t.turn = t.entries[i + 1].charId;
+      newNetTurn(room, t.turn);
       return;
     }
     case 'tracker.remove': gmOnly(); return removeFromTracker(room.tracker, a.charId);
@@ -400,6 +410,8 @@ export function viewFor(room: Room, me: Member, online: Set<string>): RoomView {
     encounters: me.isGm ? (room.encounters ?? []) : [],
     maps: me.isGm ? (room.maps ?? []).map((m) => ({ id: m.id, name: m.name, shown: m.id === room.shownMap })) : [],
     map: mapFor(room, me),
+    nets: netViews(room, me),
+    savedIce: me.isGm ? (room.iceLibrary ?? []).map((x) => x.name).sort() : [],
     gmNotes: me.isGm ? (room.gmNotes ?? '') : '',
     log: me.isGm ? room.log : room.log.filter((e) => !e.hidden).map((e) => {
       const { autofire, ...rest } = e;

@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { BANDS, INJURIES, RANGES, bandLabel, injuryPage } from '../../shared/combat.ts';
+import { KIND_NAMES, PROGRAMS } from '../../shared/net.ts';
 import { ROLES, SKILLS, STATS, type Stat } from '../../shared/data.ts';
 import { deathSavePenalty, effectiveStat, injuryPenalty, maxHp, woundPenalty, woundState } from '../../shared/rules.ts';
 import type { Ack, Action, Armor, Character, CustomSkill, Cyberware, RollOptions, RoomView, RowList, RowPatch, Weapon } from '../../shared/types.ts';
@@ -86,6 +87,7 @@ export function Sheet({ c, view, send, roll, hidden }: { c: Character; view: Roo
       <Injuries c={c} rows={rows} />
       <Weapons c={c} rows={rows} roll={roll} send={send} hidden={hidden} />
       <Skills c={c} save={save} rows={rows} roll={roll} />
+      {(c.role === 'Netrunner' || c.programs.length > 0) && <Deck c={c} save={save} rows={rows} />}
       <Chrome c={c} rows={rows} />
 
       <section className="notes">
@@ -151,6 +153,31 @@ function Weapons({ c, rows, roll, send, hidden }: { c: Character; rows: Rows; ro
           <RangeTable range={w.range} auto={w.autofire > 0} />
         </div>
       ))}
+    </section>
+  );
+}
+
+function Deck({ c, save, rows }: { c: Character; save: Save; rows: Rows }) {
+  return (
+    <section>
+      <div className="head"><h2>Cyberdeck</h2>
+        <span className={c.programs.length > c.deckSlots ? 'error' : 'muted'}>{c.programs.length} of {c.deckSlots} slots used</span>
+        <select className="find" aria-label="Add a program" value="" onChange={(e) => rows.add('programs', { key: e.target.value })}>
+          <option value="" disabled>Add program…</option>
+          {PROGRAMS.map((p) => <option key={p.key} value={p.key}>{p.name} ({p.cost}eb)</option>)}
+        </select></div>
+      <div className="deck-slots"><NumField label="Deck slots" max={30} value={c.deckSlots} onSave={(deckSlots) => save({ deckSlots })} /></div>
+      {c.programs.length === 0 && <p className="muted">Load programs here. You run them from the NET page once the GM opens an access point.</p>}
+      {c.programs.map((p) => {
+        const d = PROGRAMS.find((x) => x.key === p.key);
+        return d && (
+          <div className="injury program" key={p.id}>
+            <div className="who"><b>{d.name}</b> {d.effect}<small>{KIND_NAMES[d.kind]}{d.rez ? `, REZ ${d.rez}` : `, ATK ${d.atk}`}</small></div>
+            {p.state !== 'off' && <span className={p.state === 'on' ? 'good-text' : 'error'}>{p.state === 'on' ? `Running, ${p.rez} REZ` : p.state === 'derezzed' ? 'Derezzed' : 'Destroyed'}</span>}
+            <button className="quiet" aria-label={`Remove ${d.name}`} onClick={() => rows.remove('programs', p.id)}>✕</button>
+          </div>
+        );
+      })}
     </section>
   );
 }

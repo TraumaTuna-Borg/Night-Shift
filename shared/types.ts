@@ -2,6 +2,7 @@ import type { Stat } from './data.ts';
 import type { Encounter, Time, Zone } from './encounters.ts';
 import type { MapView } from './maps.ts';
 import type { Market } from './market.ts';
+import type { Difficulty, FloorKind, IceStats, NetView, Program } from './net.ts';
 
 export interface Armor { name: string; sp: number; maxSp: number }
 export interface Weapon { id: string; name: string; skill: string; dice: number; rof: number; ammo: number; mag: number; notes: string;
@@ -30,6 +31,8 @@ export interface Character {
   humanityMax: number;
   deathPenalty: number;
   critInjuries: CritInjury[];
+  programs: Program[];
+  deckSlots: number;
   injuries: string;
   head: Armor;
   body: Armor;
@@ -88,9 +91,14 @@ export interface RoomView {
   maps: { id: string; name: string; shown: boolean }[];
   /** The map the GM has open, or for players the one being shown. */
   map: MapView | null;
+  nets: NetView[];
+  /** Names of Black ICE with saved stats. Empty for players. */
+  savedIce: string[];
 }
 
 export interface RollOptions { mod?: number; luck?: number; dv?: number | null; hidden?: boolean; distance?: number | null }
+
+export type NetAbility = 'backdoor' | 'eyedee' | 'control' | 'pathfinder' | 'cloak' | 'virus' | 'zap' | 'slide';
 
 /** Every message a client can send. The server decides all dice results. */
 export type Action =
@@ -105,6 +113,27 @@ export type Action =
   | { type: 'member.remove'; id: string }
   | { type: 'room.lock'; locked: boolean }
   | { type: 'room.notes'; text: string }
+  | { type: 'net.create'; netId?: undefined; name: string; difficulty: Difficulty | null }
+  | { type: 'net.delete'; netId: string }
+  | { type: 'net.set'; netId: string; name?: string; shown?: boolean }
+  | { type: 'net.forget'; netId: string }
+  | { type: 'net.floorAdd'; netId: string; kind: FloorKind }
+  | { type: 'net.floorSet'; netId: string; floorId: string; dv?: number; contents?: string; seen?: boolean; open?: boolean }
+  | { type: 'net.floorMove'; netId: string; floorId: string; by: number }
+  | { type: 'net.floorRemove'; netId: string; floorId: string }
+  | { type: 'net.iceAdd'; netId: string; floorId: string; name: string }
+  | { type: 'net.iceSet'; netId: string; iceId: string; stats: Partial<IceStats> }
+  | { type: 'net.iceRemove'; netId: string; iceId: string }
+  | { type: 'net.iceAttack'; netId: string; iceId: string }
+  | { type: 'net.setActions'; netId: string; actions: number }
+  | { type: 'net.jackIn'; netId: string; charId: string }
+  | { type: 'net.jackOut'; netId: string; safe: boolean }
+  | { type: 'net.newTurn'; netId: string }
+  | { type: 'net.move'; netId: string; by: number }
+  | ({ type: 'net.ability'; netId: string; ability: NetAbility; iceId?: string; by?: number } & RollOptions)
+  | { type: 'net.operate'; netId: string; floorId: string }
+  | ({ type: 'net.activate'; netId: string; programId: string; iceId?: string } & RollOptions)
+  | { type: 'net.deactivate'; netId: string; programId: string }
   | { type: 'map.open'; id: string }
   | { type: 'map.show'; id: string | null }
   | { type: 'map.rename'; id: string; name: string }
@@ -137,7 +166,7 @@ export type Action =
   | { type: 'tracker.remove'; charId: string }
   | { type: 'tracker.clear' };
 
-export type RowList = 'weapons' | 'cyberware' | 'customSkills' | 'critInjuries';
-export type RowPatch = Partial<Omit<Weapon, 'id'>> | Partial<Omit<Cyberware, 'id'>> | Partial<Omit<CustomSkill, 'id'>> | Partial<Omit<CritInjury, 'id'>>;
+export type RowList = 'weapons' | 'cyberware' | 'customSkills' | 'critInjuries' | 'programs';
+export type RowPatch = Partial<Omit<Weapon, 'id'>> | Partial<Omit<Cyberware, 'id'>> | Partial<Omit<CustomSkill, 'id'>> | Partial<Omit<CritInjury, 'id'>> | Partial<Omit<Program, 'id'>>;
 
 export type Ack = { ok: true; id?: string } | { ok: false; error: string };

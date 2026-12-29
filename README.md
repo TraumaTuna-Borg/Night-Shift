@@ -74,13 +74,24 @@ one token and then another measures between them at 2 m a square.
 Fog is applied on the server. Players are only sent the parts of the picture they may see, and hidden tokens aren't sent at all.
 Pictures are stored in a `maps` folder next to the database.
 
+## Netrunning
+
+Give the character the Netrunner role and load programs on their sheet. The GM builds an architecture under GM tools, by hand or with
+the random generator, then ticks "Open to players". The Netrunner jacks in from the NET page, which tracks NET Actions, rolls the
+Interface abilities and programs, and reveals floors as they're found. The GM presses Attack for each Black ICE on its turn.
+
+- Black ICE stats aren't included, because the homebrew policy doesn't allow them. Type them in once and the room remembers them by name.
+- Players never receive DVs, Black ICE stats, unseen floors or contents they haven't earned.
+- Effects other than damage are shown as reminders. The GM applies them.
+- Not covered: branching architectures, two Netrunners in one architecture, Demons, loading your own Black ICE and enemy Netrunners' turns.
+
 ## GM generators
 
 "Night Market and encounters" under GM tools rolls both. A market stays private until you tick "Show to players", and you can
 rename, reprice or remove anything in it. It doesn't take payment, so players adjust their own eurobucks. Encounters are only shown
 to the GM. They are short summaries that name the rulebook stat block to use, because the policy doesn't allow including the stats.
 
-Not automated: role abilities, suppressive fire, shotgun shells, explosions and netrunning.
+Not automated: other role abilities, suppressive fire, shotgun shells and explosions.
 
 ## Legal
 

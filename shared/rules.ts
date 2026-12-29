@@ -1,4 +1,5 @@
 import { INJURIES, RANGES, type Injury } from './combat.ts';
+import { PROGRAMS, PROGRAM_STATES, type ProgramState } from './net.ts';
 import { SKILLS, STATS, type Stat } from './data.ts';
 import type { Armor, Character } from './types.ts';
 
@@ -135,14 +136,14 @@ export function rollExpression(expr: string, die: Die): { dice: number[]; total:
 
 /** Fills in fields added since a character was saved. */
 export function upgradeCharacter(c: Character): Character {
-  return { ...c, critInjuries: c.critInjuries ?? [], weapons: c.weapons.map((w) => ({ ...w, range: w.range ?? '', autofire: w.autofire ?? 0 })) };
+  return { ...c, critInjuries: c.critInjuries ?? [], programs: c.programs ?? [], deckSlots: c.deckSlots ?? 7, weapons: c.weapons.map((w) => ({ ...w, range: w.range ?? '', autofire: w.autofire ?? 0 })) };
 }
 
 export function newCharacter(id: string, ownerId: string | null, kind: 'pc' | 'npc', name: string): Character {
   const stats = Object.fromEntries(STATS.map((s) => [s, 5])) as Record<Stat, number>;
   return {
     id, ownerId, kind, name, role: '', roleRank: kind === 'pc' ? 4 : 0, stats, skills: {}, customSkills: [],
-    hp: maxHp(stats), luck: stats.LUCK, humanity: 50, humanityMax: 50, deathPenalty: 0, critInjuries: [], injuries: '',
+    hp: maxHp(stats), luck: stats.LUCK, humanity: 50, humanityMax: 50, deathPenalty: 0, critInjuries: [], programs: [], deckSlots: 7, injuries: '',
     head: { name: '', sp: 0, maxSp: 0 }, body: { name: '', sp: 0, maxSp: 0 }, armorPenalty: 0,
     weapons: [], cyberware: [], gear: '', notes: '', money: 0, ip: 0,
   };
@@ -153,6 +154,7 @@ export function freshCopy(c: Character, id: string, name: string): Character {
   return {
     ...structuredClone(c), id, name, hp: maxHp(c.stats), luck: c.stats.LUCK, deathPenalty: 0, critInjuries: [], injuries: '',
     head: { ...c.head, sp: c.head.maxSp }, body: { ...c.body, sp: c.body.maxSp },
+    programs: c.programs.map((p) => ({ ...p, state: 'off', rez: 0 })),
     weapons: c.weapons.map((w) => ({ ...w, ammo: w.mag > 0 ? w.mag : w.ammo })),
   };
 }
@@ -220,6 +222,10 @@ export function patchCharacter(c: Character, raw: unknown): Character {
     humanityMax,
     humanity: Math.min(humanityMax, int(p.humanity, -200, 200, c.humanity + empDelta)),
     deathPenalty: int(p.deathPenalty, 0, 20, c.hp < 1 && hp >= 1 ? 0 : c.deathPenalty), // stabilized
+    deckSlots: int(p.deckSlots, 0, 30, c.deckSlots),
+    programs: rows(p.programs, c.programs, (r) => ({
+      id: str(r.id, 40), key: str(r.key, 40), rez: int(r.rez, 0, 99, 0), state: PROGRAM_STATES.includes(r.state as ProgramState) ? (r.state as ProgramState) : 'off',
+    })).filter((x) => PROGRAMS.some((d) => d.key === x.key)),
     critInjuries: rows(p.critInjuries, c.critInjuries, (r) => ({ id: str(r.id, 40), key: str(r.key, 40), quickFixed: r.quickFixed === true }))
       .filter((x, i, all) => INJURIES.some((d) => d.key === x.key) && all.findIndex((y) => y.key === x.key) === i),
     injuries: str(p.injuries, 2000, c.injuries),

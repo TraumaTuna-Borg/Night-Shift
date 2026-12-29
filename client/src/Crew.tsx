@@ -65,6 +65,9 @@ export function Crew({ view, send, selected, hidden, onSelect }: {
       {!me.isGm && view.map && (
         <section><button aria-pressed={selected === 'map'} className="row" onClick={() => onSelect('map')}>Map: {view.map.name}</button></section>
       )}
+      {!me.isGm && view.nets.length > 0 && (
+        <section><button aria-pressed={selected === 'net'} className="row" onClick={() => onSelect('net')}>NET access point</button></section>
+      )}
       {!me.isGm && view.market && (
         <section><button aria-pressed={selected === 'market'} className="row" onClick={() => onSelect('market')}>Night Market is open</button></section>
       )}
@@ -82,6 +85,7 @@ export function Crew({ view, send, selected, hidden, onSelect }: {
           <h2>GM tools</h2>
           <div className="list">
             <button aria-pressed={selected === 'map'} className="row" onClick={() => onSelect('map')}>Maps</button>
+            <button aria-pressed={selected === 'net'} className="row" onClick={() => onSelect('net')}>NET Architectures</button>
             <button aria-pressed={selected === 'notes'} className="row" onClick={() => onSelect('notes')}>GM notes</button>
             <button aria-pressed={selected === 'tools'} className="row" onClick={() => onSelect('tools')}>Night Market and encounters</button>
           </div>
