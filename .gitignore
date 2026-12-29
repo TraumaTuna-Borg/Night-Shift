@@ -3,3 +3,4 @@ client/dist
 data
 *.log
 *.zip
+test-results

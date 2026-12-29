@@ -38,6 +38,10 @@ Any other host works too if it supports WebSockets and HTTPS and keeps files bet
 
 `npm run dev` starts the server and a live-reloading page. `npm test` and `npm run typecheck` check it.
 
+`npm run test:browser` plays through the app in a real browser: joining, dice, damage, maps, netrunning, a phone and a server restart.
+It uses a throwaway database. Before the first run, download its browser with `npx playwright install chromium`.
+Add `-- --headed` to watch it.
+
 - `shared/rules.ts`: every game rule, as plain functions
 - `shared/data.ts`: stats, skills and the legal notice
 - `server/game.ts`: who may do what, and what each person may see

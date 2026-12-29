@@ -14,6 +14,7 @@
     "build": "vite build client",
     "start": "tsx server/index.ts",
     "test": "vitest run --root .",
+    "test:browser": "npm run build && playwright test -c e2e",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
@@ -30,6 +31,7 @@
     "vite": "^8.4.6"
   },
   "devDependencies": {
+    "@playwright/test": "1.63.0",
     "@types/express": "^5.0.6",
     "@types/node": "^26.6.12",
     "@types/react": "^19.3.4",
