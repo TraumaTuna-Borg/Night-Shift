@@ -7,12 +7,12 @@ import { createApp } from '../server/app.ts';
 import { readConfig } from '../server/config.ts';
 
 it('saves in the project folder on a normal computer', () => {
-  expect(readConfig({}, '/app')).toEqual({ port: 3000, databaseFile: '/app/data/rooms.db', trustProxy: false, storageProblem: null });
+  expect(readConfig({}, '/app')).toEqual({ port: 3000, databaseFile: '/app/data/rooms.db', mapLimitMb: 300, trustProxy: false, storageProblem: null });
 });
 
 it('saves to the Railway volume', () => {
   expect(readConfig({ PORT: '8080', RAILWAY_ENVIRONMENT_ID: 'e', RAILWAY_VOLUME_MOUNT_PATH: '/data' }, '/app'))
-    .toEqual({ port: 8080, databaseFile: '/data/rooms.db', trustProxy: true, storageProblem: null });
+    .toEqual({ port: 8080, databaseFile: '/data/rooms.db', mapLimitMb: 300, trustProxy: true, storageProblem: null });
 });
 
 it('refuses new rooms on Railway without a volume', async () => {

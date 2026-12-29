@@ -31,6 +31,7 @@ Any other host works too if it supports WebSockets and HTTPS and keeps files bet
 |---|---|---|
 | `PORT` | `3000` | Port to listen on |
 | `DATABASE_FILE` | `data/rooms.db`, or the Railway volume | Where rooms are saved |
+| `MAP_LIMIT_MB` | `300` | Space all map pictures may use together |
 | `TRUST_PROXY` | off, or on with Railway | Set to `1` behind a hosting proxy, so rate limits see real visitor addresses |
 
 ## Work on it
@@ -63,6 +64,15 @@ moves that seat to another device. Anyone with that link can act as you.
 - **Critical injuries:** applying damage that causes one rolls it and adds it to the target. The app applies penalties to all actions,
   MOVE, ranged or melee attacks and death saves, and triple headshot damage. Penalties that depend on the situation (one hand, speech,
   sight, hearing, moving over 4 m) are reminders: use the Modifier box.
+
+## Maps
+
+Under GM tools, open Maps and upload a JPEG, PNG or WebP you have the right to use. Set how many squares fit across, then tick
+"Show to players". New maps start fully hidden: drag with Reveal and Hide to change the fog. Players drag their own tokens, and tapping
+one token and then another measures between them at 2 m a square.
+
+Fog is applied on the server. Players are only sent the parts of the picture they may see, and hidden tokens aren't sent at all.
+Pictures are stored in a `maps` folder next to the database.
 
 ## GM generators
 

@@ -1,5 +1,6 @@
 import type { Stat } from './data.ts';
 import type { Encounter, Time, Zone } from './encounters.ts';
+import type { MapView } from './maps.ts';
 import type { Market } from './market.ts';
 
 export interface Armor { name: string; sp: number; maxSp: number }
@@ -83,6 +84,10 @@ export interface RoomView {
   market: Market | null;
   /** Empty for players. Newest first. */
   encounters: Encounter[];
+  /** Every map, for the GM. Empty for players. */
+  maps: { id: string; name: string; shown: boolean }[];
+  /** The map the GM has open, or for players the one being shown. */
+  map: MapView | null;
 }
 
 export interface RollOptions { mod?: number; luck?: number; dv?: number | null; hidden?: boolean; distance?: number | null }
@@ -100,6 +105,16 @@ export type Action =
   | { type: 'member.remove'; id: string }
   | { type: 'room.lock'; locked: boolean }
   | { type: 'room.notes'; text: string }
+  | { type: 'map.open'; id: string }
+  | { type: 'map.show'; id: string | null }
+  | { type: 'map.rename'; id: string; name: string }
+  | { type: 'map.delete'; id: string }
+  | { type: 'map.grid'; id: string; across: number; ox: number; oy: number }
+  | { type: 'map.fog'; id: string; x0: number; y0: number; x1: number; y1: number; reveal: boolean }
+  | { type: 'token.add'; mapId: string; charId: string | null; name: string; x: number; y: number }
+  | { type: 'token.move'; mapId: string; id: string; x: number; y: number }
+  | { type: 'token.set'; mapId: string; id: string; size?: number; hidden?: boolean }
+  | { type: 'token.remove'; mapId: string; id: string }
   | { type: 'market.roll' }
   | { type: 'market.share'; shared: boolean }
   | { type: 'market.edit'; itemId: string; name?: string; price?: number | null }

@@ -1,6 +1,7 @@
 import { randomInt, randomUUID } from 'node:crypto';
 import { AUTOFIRE_ROUNDS, autofireMultiplier, rangeDv, RANGES } from '../shared/combat.ts';
 import { rollEncounter, TIMES, ZONES, type Encounter } from '../shared/encounters.ts';
+import { makeGrid, paintFog, regrid, tokenRevealed, type GameMap, type MapView } from '../shared/maps.ts';
 import { rollMarket, type Market } from '../shared/market.ts';
 import { STATS } from '../shared/data.ts';
 import {
@@ -8,6 +9,7 @@ import {
   rollDeathSave, rollExpression, ROW_LIMIT, woundPenalty, type Die,
 } from '../shared/rules.ts';
 import type { Ack, Action, Character, LogEntry, Member, RollOptions, RoomView, Tracker } from '../shared/types.ts';
+import { tileKeys } from './maps.ts';
 
 export interface StoredMember extends Member { tokenHash: string }
 export interface Room {
@@ -22,12 +24,17 @@ export interface Room {
   gmNotes?: string;
   market?: Market | null;
   encounters?: Encounter[];
+  maps?: GameMap[];
+  gmMap?: string | null;
+  shownMap?: string | null;
 }
 
 const LOG_LIMIT = 200;
 const CHARACTER_LIMIT = 150;
 const NOTES_LIMIT = 50_000;
 const ENCOUNTER_LIMIT = 10;
+export const MAP_LIMIT = 10;
+const TOKEN_LIMIT = 100;
 export const cryptoDie: Die = (sides) => randomInt(1, sides + 1);
 
 class Refused extends Error {}
@@ -52,6 +59,8 @@ function run(room: Room, me: Member, a: Action, die: Die): string | void {
     if (!c || (!me.isGm && c.ownerId !== me.id)) return refuse("You can't use that character.");
     return c;
   };
+  const mapById = (id: string): GameMap => room.maps?.find((m) => m.id === id) ?? refuse('That map is gone.');
+  const setMap = (m: GameMap) => { room.maps = room.maps!.map((x) => (x.id === m.id ? m : x)); };
   const gmOnly = () => { if (!me.isGm) refuse('Only the GM can do that.'); };
   const replace = (c: Character) => {
     room.characters = room.characters.map((x) => (x.id === c.id ? c : x));
@@ -103,6 +112,7 @@ function run(room: Room, me: Member, a: Action, die: Die): string | void {
     case 'char.delete': {
       const c = owned(a.id);
       room.characters = room.characters.filter((x) => x.id !== c.id);
+      for (const m of room.maps ?? []) m.tokens = m.tokens.filter((t) => t.charId !== c.id);
       return removeFromTracker(room.tracker, c.id);
     }
     case 'char.adjustHp': {
@@ -146,6 +156,56 @@ function run(room: Room, me: Member, a: Action, die: Die): string | void {
       gmOnly();
       if (typeof a.text !== 'string' || a.text.length > NOTES_LIMIT) return refuse('Those notes are too long to save.');
       room.gmNotes = a.text;
+      return;
+    }
+    case 'map.open': gmOnly(); room.gmMap = mapById(a.id).id; return;
+    case 'map.show': gmOnly(); room.shownMap = a.id === null ? null : mapById(a.id).id; return;
+    case 'map.rename': gmOnly(); { const m = mapById(a.id); m.name = String(a.name ?? '').trim().slice(0, 60) || m.name; } return;
+    case 'map.delete': {
+      gmOnly();
+      const m = mapById(a.id);
+      room.maps = room.maps!.filter((x) => x !== m);
+      if (room.shownMap === m.id) room.shownMap = null;
+      if (room.gmMap === m.id) room.gmMap = room.maps[0]?.id ?? null;
+      return;
+    }
+    case 'map.grid': {
+      gmOnly();
+      const m = mapById(a.id);
+      if (![a.across, a.ox, a.oy].every(Number.isFinite) || a.across < 1) refuse('Enter how many squares fit across the map.');
+      return setMap(regrid(m, makeGrid(m.w, m.h, m.w / a.across, a.ox, a.oy)));
+    }
+    case 'map.fog': {
+      gmOnly();
+      const m = mapById(a.id);
+      m.fog = paintFog(m, small(a.x0, 0, 999), small(a.y0, 0, 999), small(a.x1, 0, 999), small(a.y1, 0, 999), a.reveal === true);
+      return;
+    }
+    case 'token.add': {
+      gmOnly();
+      const m = mapById(a.mapId);
+      const c = a.charId === null ? null : owned(a.charId);
+      if (c && m.tokens.some((t) => t.charId === c.id)) refuse(`${c.name} is already on this map.`);
+      if (m.tokens.length >= TOKEN_LIMIT) refuse('This map has too many tokens.');
+      const name = c?.name ?? (String(a.name ?? '').trim().slice(0, 40) || refuse('Give the marker a name.'));
+      const t = { id: randomUUID(), charId: c?.id ?? null, name, x: small(a.x, 0, m.grid.cols - 1), y: small(a.y, 0, m.grid.rows - 1), size: 1, hidden: false };
+      // Fog already covers it there. In the open, NPCs and markers wait until the GM shows them.
+      t.hidden = c?.kind !== 'pc' && tokenRevealed(m, t);
+      m.tokens.push(t);
+      return t.id;
+    }
+    case 'token.move': case 'token.set': case 'token.remove': {
+      const m = mapById(a.mapId);
+      const t = m.tokens.find((x) => x.id === a.id);
+      const mine = !!t?.charId && room.shownMap === m.id && room.characters.some((c) => c.id === t.charId && c.ownerId === me.id);
+      if (!t || !(me.isGm || (mine && a.type === 'token.move'))) return refuse("You can't move that token.");
+      if (a.type === 'token.remove') { m.tokens = m.tokens.filter((x) => x !== t); return; }
+      if (a.type === 'token.set') {
+        if (a.size !== undefined) t.size = small(a.size, 1, 6) || 1;
+        if (a.hidden !== undefined) t.hidden = a.hidden === true;
+      } else { t.x = small(a.x, 0, 999); t.y = small(a.y, 0, 999); }
+      t.x = Math.min(t.x, Math.max(0, m.grid.cols - t.size));
+      t.y = Math.min(t.y, Math.max(0, m.grid.rows - t.size));
       return;
     }
     case 'market.roll': gmOnly(); room.market = rollMarket(die, randomUUID); return;
@@ -311,6 +371,18 @@ function removeFromTracker(t: Tracker, charId: string) {
   else { t.turn = null; t.round = 0; }
 }
 
+function mapFor(room: Room, me: Member): MapView | null {
+  const m = room.maps?.find((x) => x.id === (me.isGm ? room.gmMap : room.shownMap));
+  if (!m) return null;
+  const tokens = m.tokens.flatMap((t) => {
+    const c = room.characters.find((x) => x.id === t.charId);
+    const mine = !!c && c.ownerId === me.id;
+    if (!me.isGm && !mine && (t.hidden || !tokenRevealed(m, t))) return [];
+    return [{ ...t, name: c?.name ?? t.name, kind: c?.kind ?? ('marker' as const), mine }];
+  });
+  return { id: m.id, name: m.name, w: m.w, h: m.h, grid: m.grid, tiles: tileKeys(m, me.isGm), tokens, fog: me.isGm ? m.fog : '' };
+}
+
 /** What one member is allowed to see. Secrets are removed here, not in the browser. */
 export function viewFor(room: Room, me: Member, online: Set<string>): RoomView {
   const mine = (c: Character) => me.isGm || c.ownerId === me.id;
@@ -326,6 +398,8 @@ export function viewFor(room: Room, me: Member, online: Set<string>): RoomView {
     locked: !!room.locked,
     market: room.market && (me.isGm || room.market.shared) ? room.market : null,
     encounters: me.isGm ? (room.encounters ?? []) : [],
+    maps: me.isGm ? (room.maps ?? []).map((m) => ({ id: m.id, name: m.name, shown: m.id === room.shownMap })) : [],
+    map: mapFor(room, me),
     gmNotes: me.isGm ? (room.gmNotes ?? '') : '',
     log: me.isGm ? room.log : room.log.filter((e) => !e.hidden).map((e) => {
       const { autofire, ...rest } = e;

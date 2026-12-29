@@ -1,11 +1,13 @@
 import { createHash, randomBytes, randomInt, randomUUID } from 'node:crypto';
-import { existsSync } from 'node:fs';
+import { existsSync, mkdtempSync } from 'node:fs';
 import { createServer } from 'node:http';
-import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import { Server } from 'socket.io';
 import type { Action } from '../shared/types.ts';
-import { act, viewFor, type Room } from './game.ts';
+import { act, MAP_LIMIT, viewFor, type Room } from './game.ts';
+import { MapError, openMapFiles } from './maps.ts';
 import { openStore } from './store.ts';
 
 const ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
@@ -21,10 +23,11 @@ function limiter(max: number, windowMs: number) {
   return (key: string) => { const n = (hits.get(key) ?? 0) + 1; hits.set(key, n); return n <= max; };
 }
 
-export interface AppOptions { staticDir?: string; trustProxy?: boolean; storageProblem?: string | null }
+export interface AppOptions { staticDir?: string; trustProxy?: boolean; storageProblem?: string | null; mapLimitMb?: number }
 
-export function createApp(dbFile: string, { staticDir, trustProxy, storageProblem }: AppOptions = {}) {
+export function createApp(dbFile: string, { staticDir, trustProxy, storageProblem, mapLimitMb = 300 }: AppOptions = {}) {
   const store = openStore(dbFile);
+  const files = openMapFiles(dbFile === ':memory:' ? mkdtempSync(join(tmpdir(), 'night-shift-maps-')) : join(dirname(dbFile), 'maps'), mapLimitMb * 1024 * 1024);
   const app = express();
   const http = createServer(app);
   const io = new Server(http, { maxHttpBufferSize: 250_000 });
@@ -34,6 +37,38 @@ export function createApp(dbFile: string, { staticDir, trustProxy, storageProble
   app.use((_req, res, next) => {
     res.set({ 'X-Content-Type-Options': 'nosniff', 'X-Frame-Options': 'DENY', 'Referrer-Policy': 'no-referrer' });
     next();
+  });
+  // Tile addresses are long, unguessable and change with the fog, so they need no sign-in and can be cached.
+  app.get('/api/tiles/:code/:map/:tile/:key', async (req, res) => {
+    const map = store.get(req.params.code)?.maps?.find((m) => m.id === req.params.map);
+    const image = map && (await files.tile(map, Number(req.params.tile), req.params.key));
+    if (!image) return void res.status(404).json({ error: 'Not found.' });
+    res.set('Cache-Control', 'private, max-age=31536000, immutable').type('webp').send(image);
+  });
+
+  const mayUpload = limiter(10, 60_000);
+  app.post('/api/rooms/:code/maps', (req, res, next) => {
+    const token = req.get('authorization')?.replace(/^Bearer /, '') ?? '';
+    const room = store.get(req.params.code);
+    if (!room?.members.some((m) => m.isGm && m.tokenHash === hash(token))) return void res.status(403).json({ error: 'Only the GM can add maps.' });
+    if ((room.maps?.length ?? 0) >= MAP_LIMIT) return void res.status(409).json({ error: `A room can hold ${MAP_LIMIT} maps. Delete one first.` });
+    if (!mayUpload(room.code)) return void res.status(429).json({ error: 'Too many uploads. Wait a minute.' });
+    next();
+  }, express.raw({ type: () => true, limit: '25mb' }), async (req, res) => {
+    const name = clean(req.query.name, 60) || 'Map';
+    if (!Buffer.isBuffer(req.body)) return void res.status(400).json({ error: "That picture couldn't be read." });
+    let map;
+    try { map = await files.add(req.body, name); } catch (e) {
+      if (e instanceof MapError) return void res.status(400).json({ error: e.message });
+      throw e;
+    }
+    // The room may have changed while the picture was being cut.
+    const room = store.get(String(req.params.code))!;
+    if ((room.maps?.length ?? 0) >= MAP_LIMIT) { files.remove(map); return void res.status(409).json({ error: 'This room is full of maps.' }); }
+    const next = { ...room, maps: [...(room.maps ?? []), map], gmMap: map.id };
+    try { store.save(next); } catch (e) { files.remove(map); throw e; }
+    broadcast(next);
+    res.status(201).json({ id: map.id });
   });
   app.use(express.json({ limit: '10kb' }));
 
@@ -91,6 +126,7 @@ export function createApp(dbFile: string, { staticDir, trustProxy, storageProble
   app.use((err: { status?: number }, _req: Request, res: Response, _next: NextFunction) => {
     const status = err.status && err.status < 500 ? err.status : 500;
     if (status === 500) console.error('Request failed', err);
+    if (status === 413) return void res.status(413).json({ error: 'That file is too large. Keep it under 25 MB.' });
     res.status(status).json({ error: status === 500 ? 'Something went wrong on the server.' : 'Bad request.' });
   });
 
@@ -122,12 +158,17 @@ export function createApp(dbFile: string, { staticDir, trustProxy, storageProble
       const reply = typeof ack === 'function' ? ack : () => {};
       if (!actionAllowed(socket.data.memberId)) return reply({ ok: false, error: 'Slow down a moment.' });
       if (!action || typeof action !== 'object') return reply({ ok: false, error: 'Bad request.' });
-      const next = structuredClone(store.get(code)!);
+      const before = store.get(code)!;
+      const next = structuredClone(before);
       const me = next.members.find((m) => m.id === socket.data.memberId);
       if (!me) return reply({ ok: false, error: "You're no longer in this room." });
       try {
         const result = act(next, me, action);
-        if (result.ok) { store.save(next); broadcast(next); }
+        if (result.ok) {
+          store.save(next);
+          broadcast(next);
+          if (action.type === 'map.delete') for (const m of before.maps ?? []) if (!next.maps?.some((x) => x.id === m.id)) files.remove(m);
+        }
         reply(result);
       } catch (e) {
         console.error('Action failed', e);

@@ -5,6 +5,7 @@ import { Dice } from './Dice.tsx';
 import { Crew } from './Crew.tsx';
 import { api, forgetToken, loadToken, saveToken } from './session.ts';
 import { Sheet } from './Sheet.tsx';
+import { MapPage } from './MapPage.tsx';
 import { GmTools, PlayerMarket } from './GmTools.tsx';
 import { GmNotes } from './GmNotes.tsx';
 
@@ -100,6 +101,7 @@ function Table({ view, send, token, live }: { view: RoomView; send: Send; token:
   const [next, setNext] = useState<NextRoll>(CLEAR);
   const [copied, setCopied] = useState('');
   const showNotes = view.me.isGm && picked === 'notes';
+  const showMap = picked === 'map' && (view.me.isGm || !!view.map);
   const showTools = view.me.isGm && picked === 'tools';
   const market = !view.me.isGm && picked === 'market' ? view.market : null;
   const char = view.characters.find((c) => c.id === picked) ?? view.characters.find((c) => c.ownerId === view.me.id) ?? view.characters[0];
@@ -132,10 +134,11 @@ function Table({ view, send, token, live }: { view: RoomView; send: Send; token:
           {copied === 'mine' ? 'Private link copied' : 'Copy my private link'}
         </button>
       </header>
-      <Crew view={view} send={send} selected={showNotes ? 'notes' : showTools ? 'tools' : market ? 'market' : char?.id} hidden={next.hidden}
+      <Crew view={view} send={send} selected={showMap ? 'map' : showNotes ? 'notes' : showTools ? 'tools' : market ? 'market' : char?.id} hidden={next.hidden}
         onSelect={(id) => { setPicked(id); setTab('sheet'); }} />
       <main className="sheet">
-        {showNotes ? <GmNotes text={view.gmNotes} send={send} />
+        {showMap ? <MapPage view={view} send={send} token={token} onDistance={(distance) => setNext((n) => ({ ...n, distance }))} />
+          : showNotes ? <GmNotes text={view.gmNotes} send={send} />
           : showTools ? <GmTools view={view} send={send} />
           : market ? <PlayerMarket market={market} />
           : char ? <Sheet key={char.id} c={char} view={view} send={sendFromSheet} roll={roll} hidden={next.hidden} />
