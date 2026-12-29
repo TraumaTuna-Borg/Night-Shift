@@ -1,6 +1,7 @@
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { upgradeCharacter } from '../shared/rules.ts';
 import type { Room } from './game.ts';
 
 /** Each room is one JSON row, cached in memory once loaded. */
@@ -18,6 +19,7 @@ export function openStore(file: string) {
       const row = read.get(code) as { data: string } | undefined;
       if (!row) return null;
       const room = JSON.parse(row.data) as Room;
+      room.characters = room.characters.map(upgradeCharacter);
       cache.set(code, room);
       return room;
     },

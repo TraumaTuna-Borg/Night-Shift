@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { SKILLS } from '../shared/data.ts';
-import { applyDamage, beatsDv, effectiveStat, maxHp, newCharacter, patchCharacter, rollCheck, rollDeathSave, rollExpression, woundPenalty, type Die } from '../shared/rules.ts';
+import { BANDS, INJURIES, RANGES, autofireMultiplier, rangeDv } from '../shared/combat.ts';
+import { applyDamage, attackPenalty, deathSavePenalty, injuryPenalty, rollInjury, upgradeCharacter, beatsDv, effectiveStat, maxHp, newCharacter, patchCharacter, rollCheck, rollDeathSave, rollExpression, woundPenalty, type Die } from '../shared/rules.ts';
 
 export const fixed = (...rolls: number[]): Die => () => { const r = rolls.shift(); if (r === undefined) throw new Error('out of dice'); return r; };
 const char = () => newCharacter('c', 'm', 'pc', 'Vex');
@@ -34,7 +35,7 @@ describe('health', () => {
 });
 
 describe('damage', () => {
-  const t = { hp: 40, deathPenalty: 0, head: { name: '', sp: 11, maxSp: 11 }, body: { name: '', sp: 11, maxSp: 11 } };
+  const t = { hp: 40, deathPenalty: 0, critInjuries: [], head: { name: '', sp: 11, maxSp: 11 }, body: { name: '', sp: 11, maxSp: 11 } };
   const hit = (total: number, sixes = 0, o = {}) => applyDamage(t, total, sixes, { location: 'body', halfArmor: false, ablate: 1, ...o });
   it('is stopped by armor, which then stays intact', () => expect(hit(11)).toMatchObject({ hp: 40, armor: { sp: 11 } }));
   it('ablates when it gets through', () => expect(hit(15)).toMatchObject({ hp: 36, armor: { sp: 10 } }));
@@ -68,5 +69,50 @@ describe('character patches', () => {
   it('keeps full pools full when their stat rises', () => {
     expect(patchCharacter(char(), { stats: { BODY: 8, WILL: 8, LUCK: 7, EMP: 8 } })).toMatchObject({ hp: 50, luck: 7, humanity: 80, humanityMax: 80 });
     expect(patchCharacter(char(), { body: { maxSp: 11 } }).body).toMatchObject({ sp: 11, maxSp: 11 });
+  });
+});
+
+describe('range tables', () => {
+  it('finds the DV at band edges', () => {
+    expect([0, 6, 7, 25, 26, 800].map((m) => rangeDv('assault', m, false))).toEqual([17, 17, 16, 15, 13, 30]);
+    expect([14, 100, 101].map((m) => rangeDv('assault', m, true))).toEqual([17, 25, null]);
+    expect([rangeDv('pistol', 201, false), rangeDv('pistol', 5, true), rangeDv('', 5, false), rangeDv('sniper', 801, false)]).toEqual([null, null, null, null]);
+    for (const r of RANGES) expect(r.dv.length).toBeLessThanOrEqual(BANDS.length);
+  });
+  it('caps the autofire multiplier', () => expect([18, 20, 30].map((t) => autofireMultiplier(t, 17, 3))).toEqual([1, 3, 3]));
+});
+
+describe('critical injuries', () => {
+  const hurt = (...keys: string[]) => ({ ...char(), critInjuries: keys.map((key) => ({ id: key, key, quickFixed: false })) });
+  it('has one injury per 2d6 result in each location', () => {
+    for (const loc of ['head', 'body']) expect(INJURIES.filter((i) => i.location === loc).map((i) => i.roll).sort((a, b) => a - b)).toEqual([2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
+  });
+  it('rolls again for an injury they already have', () => {
+    expect(rollInjury(hurt('broken-ribs'), 'body', fixed(2, 3, 4, 4))).toMatchObject({ roll: 8, injury: { key: 'broken-leg' } });
+    expect(rollInjury(hurt(...INJURIES.map((i) => i.key)), 'body', fixed())).toBeNull();
+  });
+  it('applies effects until quick-fixed', () => {
+    const c = hurt('concussion', 'broken-leg', 'lost-eye', 'torn-muscle');
+    expect([injuryPenalty(c), effectiveStat(c, 'MOVE'), attackPenalty(c, 'handgun'), attackPenalty(c, 'brawling'), deathSavePenalty(c)]).toEqual([-2, 1, -4, -2, 1]);
+    const fixedUp = { ...c, critInjuries: c.critInjuries.map((x) => ({ ...x, quickFixed: true })) };
+    expect([injuryPenalty(fixedUp), effectiveStat(fixedUp, 'MOVE'), deathSavePenalty(fixedUp)]).toEqual([0, 5, 0]);
+  });
+  it('triples headshots on a cracked skull', () => {
+    const c = { ...hurt('cracked-skull'), hp: 35 };
+    expect(applyDamage(c, 4, 0, { location: 'head', halfArmor: false, ablate: 1 }).hpLost).toBe(12);
+    expect(applyDamage(c, 4, 0, { location: 'body', halfArmor: false, ablate: 1 }).hpLost).toBe(4);
+  });
+  it('keeps only real injuries, once each', () => {
+    const c = patchCharacter(char(), { critInjuries: [{ id: '1', key: 'whiplash' }, { id: '2', key: 'whiplash' }, { id: '3', key: 'nope' }] });
+    expect(c.critInjuries).toEqual([{ id: '1', key: 'whiplash', quickFixed: false }]);
+  });
+  it('resets the running death save penalty on stabilizing', () => {
+    expect(patchCharacter({ ...char(), hp: 0, deathPenalty: 3 }, { hp: 1 }).deathPenalty).toBe(0);
+    expect(patchCharacter({ ...char(), hp: 0, deathPenalty: 3 }, { name: 'V' }).deathPenalty).toBe(3);
+  });
+  it('upgrades characters saved before these fields existed', () => {
+    const { critInjuries: _, ...old } = char();
+    const c = upgradeCharacter({ ...old, weapons: [{ id: 'w', name: 'Gun', skill: 'handgun', dice: 2, rof: 1, ammo: 0, mag: 0, notes: '' }] } as never);
+    expect(c).toMatchObject({ critInjuries: [], weapons: [{ range: '', autofire: 0 }] });
   });
 });

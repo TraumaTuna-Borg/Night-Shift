@@ -1,7 +1,8 @@
 import { randomInt, randomUUID } from 'node:crypto';
+import { AUTOFIRE_ROUNDS, autofireMultiplier, rangeDv, RANGES } from '../shared/combat.ts';
 import { STATS } from '../shared/data.ts';
 import {
-  applyDamage, beatsDv, effectiveStat, findSkill, freshCopy, maxHp, newCharacter, nextName, patchCharacter, rollCheck, rollDamage,
+  applyDamage, attackPenalty, beatsDv, deathSavePenalty, injuryPenalty, rollInjury, effectiveStat, findSkill, freshCopy, maxHp, newCharacter, nextName, patchCharacter, rollCheck, rollDamage,
   rollDeathSave, rollExpression, ROW_LIMIT, woundPenalty, type Die,
 } from '../shared/rules.ts';
 import type { Ack, Action, Character, LogEntry, Member, RollOptions, RoomView, Tracker } from '../shared/types.ts';
@@ -59,11 +60,11 @@ function run(room: Room, me: Member, a: Action, die: Die): string | void {
     if (room.log.length > LOG_LIMIT) room.log.splice(0, room.log.length - LOG_LIMIT);
   };
 
-  const check = (c: Character, label: string, bits: [string, number][], o: RollOptions) => {
+  const check = (c: Character, label: string, bits: [string, number][], o: RollOptions, atRange = '') => {
     const luck = small(o.luck, 0, 20);
     if (luck > c.luck) refuse(`${c.name} only has ${c.luck} LUCK left.`);
     const all: [string, number][] = [
-      ...bits, ['wounds', -woundPenalty(c)], ['LUCK', luck], ['modifier', small(o.mod, -50, 50)],
+      ...bits, ['wounds', -woundPenalty(c)], ['injuries', injuryPenalty(c)], ['LUCK', luck], ['modifier', small(o.mod, -50, 50)],
     ];
     const shown = all.filter(([n, v], i) => i < bits.length || v !== 0 || n === '');
     const r = rollCheck(all.reduce((s, [, v]) => s + v, 0), die);
@@ -74,9 +75,10 @@ function run(room: Room, me: Member, a: Action, die: Die): string | void {
     log({
       kind: 'check', who: c.name, label, dice: r.dice, total: r.total, npc: c.kind === 'npc', hidden: o.hidden,
       parts: shown.map(([n, v]) => `${n} ${v < 0 ? '−' : '+'}${Math.abs(v)}`).join('  '),
-      outcome: [crit, won === null ? '' : `${won ? 'Beats' : 'Fails'} DV ${dv}`].filter(Boolean).join(' · '),
+      outcome: [crit, won === null ? '' : `${won ? 'Beats' : 'Fails'} DV ${dv}${atRange}`].filter(Boolean).join(' · '),
       tone: won === null ? (r.crit === 'success' ? 'good' : r.crit === 'failure' ? 'bad' : 'neutral') : won ? 'good' : 'bad',
     });
+    return { total: r.total, dv, won };
   };
   const skillBits = (c: Character, skillId: string) => {
     const s = findSkill(c, skillId) ?? refuse('That skill is not on this sheet.');
@@ -104,7 +106,7 @@ function run(room: Room, me: Member, a: Action, die: Die): string | void {
     }
     case 'row.add': case 'row.set': case 'row.remove': {
       const c = owned(a.id);
-      if (!['weapons', 'cyberware', 'customSkills'].includes(a.list)) refuse('Unknown list.');
+      if (!['weapons', 'cyberware', 'customSkills', 'critInjuries'].includes(a.list)) refuse('Unknown list.');
       const old: { id: string }[] = c[a.list];
       if (a.type === 'row.add') {
         if (old.length >= ROW_LIMIT) refuse('That list is full.');
@@ -150,21 +152,45 @@ function run(room: Room, me: Member, a: Action, die: Die): string | void {
     }
     case 'char.refreshLuck': { const c = owned(a.id); return replace({ ...c, luck: c.stats.LUCK }); }
 
-    case 'roll.skill': { const c = owned(a.id); const s = skillBits(c, a.skill); return check(c, s.name, s.bits, a); }
+    case 'roll.skill': { const c = owned(a.id); const s = skillBits(c, a.skill); check(c, s.name, s.bits, a); return; }
     case 'roll.stat': {
       const c = owned(a.id);
       if (!STATS.includes(a.stat)) refuse('Unknown stat.');
-      return check(c, `${a.stat} check`, [[a.stat, effectiveStat(c, a.stat)]], a);
+      check(c, `${a.stat} check`, [[a.stat, effectiveStat(c, a.stat)]], a);
+      return;
     }
     case 'roll.attack': {
       const c = owned(a.id);
       const w = c.weapons.find((x) => x.id === a.weaponId) ?? refuse('That weapon is not on this sheet.');
-      const s = skillBits(c, w.skill);
-      if (w.mag > 0 && w.ammo < 1) refuse(`${w.name || 'Weapon'} is empty. Reload first.`);
-      check(c, `${w.name || 'Weapon'} attack`, s.bits, a);
+      const name = w.name || 'Weapon';
+      const auto = a.autofire === true;
+      if (auto && w.autofire < 1) refuse(`${name} can't use autofire.`);
+      const rounds = auto ? AUTOFIRE_ROUNDS : 1;
+      if (w.mag > 0 && w.ammo < rounds) refuse(auto ? `Autofire needs ${rounds} rounds. ${name} has ${w.ammo}.` : `${name} is empty. Reload first.`);
+
+      // A typed DV wins. Otherwise the distance and the weapon's range table decide.
+      const skill = auto ? 'autofire' : w.skill;
+      const row = RANGES.find((x) => x.id === w.range);
+      let dv = typeof a.dv === 'number' ? a.dv : null;
+      let atRange = '';
+      if (dv === null && row && typeof a.distance === 'number' && Number.isFinite(a.distance)) {
+        const metres = Math.max(0, Math.ceil(a.distance));
+        dv = rangeDv(row.id, metres, auto) ?? refuse(auto && !row.autofire ? `The ${row.name} range table has no autofire DVs. Type a DV instead.` : `${metres} m is out of range for ${name}${auto ? ' on autofire' : ''}.`);
+        atRange = ` at ${metres} m`;
+      }
+      if (auto && dv === null) refuse('Autofire damage depends on the DV. Enter a distance or a DV first.');
+      const s = skillBits(c, skill);
+      const hurt = attackPenalty(c, skill);
+      const r = check(c, `${name} ${auto ? 'autofire' : 'attack'}`, hurt ? [...s.bits, ['injured aim', hurt]] : s.bits, { ...a, dv }, atRange);
+      if (auto && r.won) {
+        const multiplier = autofireMultiplier(r.total, r.dv!, w.autofire);
+        const entry = room.log.at(-1)!;
+        entry.autofire = { charId: c.id, weapon: name, multiplier };
+        entry.outcome += ` · Damage ×${multiplier}`;
+      }
       if (w.mag > 0) {
         const now = owned(a.id); // LUCK may have just been spent
-        replace({ ...now, weapons: now.weapons.map((x) => (x.id === w.id ? { ...x, ammo: x.ammo - 1 } : x)) });
+        replace({ ...now, weapons: now.weapons.map((x) => (x.id === w.id ? { ...x, ammo: x.ammo - rounds } : x)) });
       }
       return;
     }
@@ -178,6 +204,18 @@ function run(room: Room, me: Member, a: Action, die: Die): string | void {
         outcome: r.sixes >= 2 ? 'Critical injury' : '', tone: r.sixes >= 2 ? 'bad' : 'neutral',
       });
     }
+    case 'roll.autofireDamage': {
+      const e = room.log.find((x) => x.id === a.logId);
+      const hit = e?.autofire ?? refuse('That autofire damage was already rolled.');
+      const c = owned(hit.charId);
+      const r = rollDamage(2, die);
+      delete e!.autofire;
+      return log({
+        kind: 'damage', who: c.name, label: `${hit.weapon} autofire damage`, dice: r.dice, total: r.total * hit.multiplier, sixes: r.sixes,
+        npc: c.kind === 'npc', hidden: e!.hidden, parts: `2d6 ×${hit.multiplier}`,
+        outcome: r.sixes >= 2 ? 'Critical injury' : '', tone: r.sixes >= 2 ? 'bad' : 'neutral',
+      });
+    }
     case 'roll.free': {
       const expr = String(a.expr ?? '');
       const r = rollExpression(expr, die) ?? refuse('Try something like 2d6+3.');
@@ -186,11 +224,11 @@ function run(room: Room, me: Member, a: Action, die: Die): string | void {
     case 'roll.death': {
       const c = owned(a.id);
       if (c.hp > 0) refuse(`${c.name} isn't mortally wounded.`);
-      const r = rollDeathSave(c.stats.BODY, c.deathPenalty, die);
+      const r = rollDeathSave(c.stats.BODY, deathSavePenalty(c), die);
       if (r.success) replace({ ...c, deathPenalty: c.deathPenalty + 1 });
       return log({
         kind: 'death', who: c.name, label: 'Death save', dice: [r.die], total: r.total, npc: c.kind === 'npc', hidden: a.hidden,
-        parts: `under BODY ${c.stats.BODY}${c.deathPenalty ? `  penalty +${c.deathPenalty}` : ''}`,
+        parts: `under BODY ${c.stats.BODY}${deathSavePenalty(c) ? `  penalty +${deathSavePenalty(c)}` : ''}`,
         outcome: r.success ? 'Still alive' : 'Failed', tone: r.success ? 'good' : 'bad',
       });
     }
@@ -211,12 +249,14 @@ function run(room: Room, me: Member, a: Action, die: Die): string | void {
       if (!e || e.total === null) return refuse('That damage roll is gone.');
       const location = a.location === 'head' ? 'head' : 'body';
       const r = applyDamage(c, e.total, e.sixes, { location, halfArmor: !!a.halfArmor, ablate: small(a.ablate, 0, 10) });
-      replace({ ...c, hp: r.hp, deathPenalty: r.deathPenalty, [location]: r.armor });
+      const got = r.critical ? rollInjury(c, location, die) : null;
+      const critInjuries = got ? [...c.critInjuries, { id: randomUUID(), key: got.injury.key, quickFixed: false }] : c.critInjuries;
+      replace({ ...c, hp: r.hp, deathPenalty: r.deathPenalty, critInjuries, [location]: r.armor });
       return log({
         kind: 'note', who: c.name, npc: c.kind === 'npc', hidden: c.kind === 'npc', tone: r.hpLost ? 'bad' : 'good',
         label: r.hpLost ? `loses ${r.hpLost} HP` : 'takes no damage',
         parts: `${e.total} to the ${location}  armor −${r.ablated} SP`,
-        outcome: [r.critical ? 'Critical injury: roll on the table' : '', r.hp < 1 ? 'Mortally wounded' : '', r.deathPenalty > c.deathPenalty ? 'Death save penalty +1' : ''].filter(Boolean).join(' · '),
+        outcome: [got ? `Critical injury (rolled ${got.roll}): ${got.injury.name}. ${got.injury.effect}` : r.critical ? 'Critical injury, but every injury there is already taken' : '', r.hp < 1 ? 'Mortally wounded' : '', r.deathPenalty > c.deathPenalty ? 'Death save penalty +1' : ''].filter(Boolean).join(' · '),
       });
     }
 
@@ -260,6 +300,10 @@ export function viewFor(room: Room, me: Member, online: Set<string>): RoomView {
     tracker: room.tracker,
     locked: !!room.locked,
     gmNotes: me.isGm ? (room.gmNotes ?? '') : '',
-    log: me.isGm ? room.log : room.log.filter((e) => !e.hidden).map((e) => (e.npc ? { ...e, parts: '' } : e)),
+    log: me.isGm ? room.log : room.log.filter((e) => !e.hidden).map((e) => {
+      const { autofire, ...rest } = e;
+      if (e.npc) return { ...rest, parts: '' };
+      return autofire && room.characters.some((c) => c.id === autofire.charId && c.ownerId === me.id) ? e : rest;
+    }),
   };
 }

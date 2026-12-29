@@ -1,6 +1,7 @@
 import { useState } from 'react';
+import { BANDS, INJURIES, RANGES, bandLabel, injuryPage } from '../../shared/combat.ts';
 import { ROLES, SKILLS, STATS, type Stat } from '../../shared/data.ts';
-import { effectiveStat, maxHp, woundPenalty, woundState } from '../../shared/rules.ts';
+import { deathSavePenalty, effectiveStat, injuryPenalty, maxHp, woundPenalty, woundState } from '../../shared/rules.ts';
 import type { Ack, Action, Armor, Character, CustomSkill, Cyberware, RollOptions, RoomView, RowList, RowPatch, Weapon } from '../../shared/types.ts';
 import { NumField, TextField } from './fields.tsx';
 import type { Send } from './Room.tsx';
@@ -82,12 +83,13 @@ export function Sheet({ c, view, send, roll, hidden }: { c: Character; view: Roo
         </div>
       </section>
 
+      <Injuries c={c} rows={rows} />
       <Weapons c={c} rows={rows} roll={roll} send={send} hidden={hidden} />
       <Skills c={c} save={save} rows={rows} roll={roll} />
       <Chrome c={c} rows={rows} />
 
       <section className="notes">
-        <TextField label="Critical injuries" multiline max={2000} value={c.injuries} onSave={(injuries) => save({ injuries })} />
+        <TextField label="Other injuries and conditions" multiline max={2000} value={c.injuries} onSave={(injuries) => save({ injuries })} />
         <TextField label="Gear" multiline max={10000} value={c.gear} onSave={(gear) => save({ gear })} />
         <TextField label="Notes" multiline max={10000} value={c.notes} onSave={(notes) => save({ notes })} />
         <div className="stack">
@@ -125,7 +127,7 @@ function Weapons({ c, rows, roll, send, hidden }: { c: Character; rows: Rows; ro
   return (
     <section>
       <div className="head"><h2>Weapons</h2>
-        <button onClick={() => rows.add('weapons', { name: '', skill: 'handgun', dice: 2, rof: 2, ammo: 0, mag: 0, notes: '' })}>Add weapon</button></div>
+        <button onClick={() => rows.add('weapons', { name: '', skill: 'handgun', dice: 2, rof: 2, ammo: 0, mag: 0, notes: '', range: 'pistol', autofire: 0 })}>Add weapon</button></div>
       {c.weapons.length === 0 && <p className="muted">Add a weapon to roll attacks and damage from here.</p>}
       {c.weapons.map((w) => (
         <div className="weapon" key={w.id} role="group" aria-label={w.name || 'Unnamed weapon'}>
@@ -133,18 +135,72 @@ function Weapons({ c, rows, roll, send, hidden }: { c: Character; rows: Rows; ro
           <label>Skill<select value={w.skill} onChange={(e) => set(w.id, { skill: e.target.value })}>
             {!options.some((s) => s.id === w.skill) && <option value={w.skill} disabled>Choose…</option>}
             {options.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</select></label>
+          <label>Range<select value={w.range} onChange={(e) => set(w.id, { range: e.target.value })}><option value="">None (melee)</option>{RANGES.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}</select></label>
           <NumField label="Damage d6" min={1} max={20} value={w.dice} onSave={(dice) => set(w.id, { dice })} />
           <NumField label="ROF" max={10} value={w.rof} onSave={(rof) => set(w.id, { rof })} />
           <NumField label="Ammo" value={w.ammo} onSave={(ammo) => set(w.id, { ammo })} />
           <NumField label="Magazine" value={w.mag} onSave={(mag) => set(w.id, { mag, ammo: w.ammo === w.mag ? mag : Math.min(w.ammo, mag) })} />
+          <NumField label="Autofire max ×" max={10} value={w.autofire} onSave={(autofire) => set(w.id, { autofire })} />
           <div className="buttons">
             <button className="primary" onClick={() => roll((o) => ({ type: 'roll.attack', id: c.id, weaponId: w.id, ...o }))}>Attack</button>
+            {w.autofire > 0 && <button onClick={() => roll((o) => ({ type: 'roll.attack', id: c.id, weaponId: w.id, autofire: true, ...o }))}>Autofire</button>}
             <button onClick={() => send({ type: 'roll.damage', id: c.id, weaponId: w.id, hidden })}>Damage</button>
             {w.mag > 0 && <button disabled={w.ammo === w.mag} onClick={() => set(w.id, { ammo: w.mag })}>Reload</button>}
             <button className="quiet" aria-label={`Remove ${w.name || 'weapon'}`} onClick={() => rows.remove('weapons', w.id)}>✕</button>
           </div>
+          <RangeTable range={w.range} auto={w.autofire > 0} />
         </div>
       ))}
+    </section>
+  );
+}
+
+function RangeTable({ range, auto }: { range: string; auto: boolean }) {
+  const row = RANGES.find((r) => r.id === range);
+  if (!row) return null;
+  const cells = (dv: number[]) => row.dv.map((_, i) => <td key={i}>{dv[i] ?? '–'}</td>);
+  return (
+    <div className="ranges">
+      <table>
+        <thead><tr><th scope="row">Metres</th>{row.dv.map((_, i) => <th scope="col" key={BANDS[i]}>{bandLabel(i)}</th>)}</tr></thead>
+        <tbody>
+          <tr><th scope="row">DV</th>{cells(row.dv)}</tr>
+          {auto && row.autofire && <tr><th scope="row">Autofire</th>{cells(row.autofire)}</tr>}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+function Injuries({ c, rows }: { c: Character; rows: Rows }) {
+  const has = (key: string) => c.critInjuries.some((x) => x.key === key);
+  const death = deathSavePenalty(c);
+  const all = injuryPenalty(c);
+  return (
+    <section>
+      <div className="head"><h2>Critical injuries</h2>
+        {(death > 0 || all < 0) && <span className="error">{[death ? `Death saves +${death}` : '', all ? `−${-all} to checks` : ''].filter(Boolean).join(', ')}</span>}
+        <select className="find" aria-label="Add a critical injury" value="" onChange={(e) => rows.add('critInjuries', { key: e.target.value, quickFixed: false })}>
+          <option value="" disabled>Add injury…</option>
+          {(['body', 'head'] as const).map((loc) => (
+            <optgroup key={loc} label={loc === 'body' ? 'Body' : 'Head'}>
+              {INJURIES.filter((i) => i.location === loc).map((i) => <option key={i.key} value={i.key} disabled={has(i.key)}>{i.roll}. {i.name}</option>)}
+            </optgroup>
+          ))}
+        </select></div>
+      {c.critInjuries.length === 0 && <p className="muted">None. Applying damage that causes one rolls it and adds it here.</p>}
+      {c.critInjuries.map((x) => {
+        const i = INJURIES.find((d) => d.key === x.key);
+        if (!i) return null;
+        return (
+          <div className={`injury ${x.quickFixed ? 'fixed' : ''}`} key={x.id}>
+            <div className="who"><b>{i.name}</b> {i.effect}{i.death ? ' Death saves +1.' : ''}
+              <small>{i.quickFix ? `Quick fix: ${i.quickFix}. ` : 'No quick fix. '}Treatment: {i.treatment}. See CPR pg. {injuryPage(i)}</small></div>
+            {i.quickFix && <label className="tick"><input type="checkbox" checked={x.quickFixed} onChange={(e) => rows.set('critInjuries', x.id, { quickFixed: e.target.checked })} />Quick-fixed</label>}
+            <button onClick={() => rows.remove('critInjuries', x.id)} aria-label={`${i.name} healed`}>Healed</button>
+          </div>
+        );
+      })}
     </section>
   );
 }

@@ -71,7 +71,7 @@ it('runs an attack from LUCK to damage', async () => {
   const { gm, player } = await table();
   const pc = made(await player.act({ type: 'char.create', kind: 'pc', name: 'Vex' }));
   const npc = made(await gm.act({ type: 'char.create', kind: 'npc', name: 'Guard' }));
-  await player.act({ type: 'char.update', id: pc, patch: { weapons: [{ id: 'w', name: 'Pistol', skill: 'handgun', dice: 3, rof: 2, ammo: 1, mag: 8, notes: '' }] } });
+  await player.act({ type: 'char.update', id: pc, patch: { weapons: [{ id: 'w', name: 'Pistol', skill: 'handgun', dice: 3, rof: 2, ammo: 1, mag: 8, notes: '', range: '', autofire: 0 }] } });
   expect((await player.act({ type: 'roll.attack', id: pc, weaponId: 'w', luck: 6 })).ok).toBe(false);
   expect((await player.act({ type: 'roll.attack', id: pc, weaponId: 'w', luck: 2, dv: 0 })).ok).toBe(true);
   await settle();
@@ -107,7 +107,7 @@ it('tracks turns and survives a restart', async () => {
 it('duplicates NPCs healed and reloaded, for the GM only', async () => {
   const { gm, player } = await table();
   const id = made(await gm.act({ type: 'char.create', kind: 'npc', name: 'Ganger' }));
-  await gm.act({ type: 'char.update', id, patch: { body: { name: 'Vest', sp: 7, maxSp: 7 }, weapons: [{ id: 'w', name: 'SMG', skill: 'handgun', dice: 2, rof: 1, ammo: 3, mag: 30, notes: '' }] } });
+  await gm.act({ type: 'char.update', id, patch: { body: { name: 'Vest', sp: 7, maxSp: 7 }, weapons: [{ id: 'w', name: 'SMG', skill: 'handgun', dice: 2, rof: 1, ammo: 3, mag: 30, notes: '', range: '', autofire: 0 }] } });
   await gm.act({ type: 'char.update', id, patch: { hp: 4, body: { name: 'Vest', sp: 2, maxSp: 7 } } });
   expect((await gm.act({ type: 'char.duplicate', id, count: 3 })).ok).toBe(true);
   const pc = made(await player.act({ type: 'char.create', kind: 'pc', name: 'Vex' }));

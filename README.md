@@ -50,11 +50,21 @@ moves that seat to another device. Anyone with that link can act as you.
 
 ## Rules to check against your book
 
-- Damage, wounds, death saves and initiative were compared with the community Foundry VTT system, not with the book.
-- After stabilizing someone, reset their death save penalty yourself.
+- Damage, wounds, death saves and initiative were compared with the community Foundry VTT system, not with the book. So were the range tables and injuries.
+- Bringing someone back to 1 HP or more resets their death save penalty. Injuries keep adding theirs until fixed.
 - New characters start with every stat at 5 and every skill at 0. Nothing checks point budgets.
 
-Not automated: autofire damage, range tables, the critical injury table, role abilities, netrunning.
+## Combat
+
+- **Range:** pick a range table for the weapon and enter the distance, and the app finds the DV. A typed DV wins over the distance.
+  If the target dodges, type their Evasion total as the DV.
+- **Autofire:** give the weapon its multiplier limit (usually 3 for SMGs, 4 for assault rifles). It uses 10 rounds and the Autofire
+  skill, and a hit offers a "Roll damage" button with the multiplier worked out.
+- **Critical injuries:** applying damage that causes one rolls it and adds it to the target. The app applies penalties to all actions,
+  MOVE, ranged or melee attacks and death saves, and triple headshot damage. Penalties that depend on the situation (one hand, speech,
+  sight, hearing, moving over 4 m) are reminders: use the Modifier box.
+
+Not automated: role abilities, suppressive fire, shotgun shells, explosions and netrunning.
 
 ## Legal
 

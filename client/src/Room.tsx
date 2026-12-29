@@ -90,8 +90,8 @@ function JoinRoom({ code, onJoin }: { code: string; onJoin: (token: string) => v
   );
 }
 
-export interface NextRoll { mod: number; luck: number; dv: number | null; hidden: boolean }
-const CLEAR: NextRoll = { mod: 0, luck: 0, dv: null, hidden: false };
+export interface NextRoll { mod: number; luck: number; dv: number | null; distance: number | null; hidden: boolean }
+const CLEAR: NextRoll = { mod: 0, luck: 0, dv: null, distance: null, hidden: false };
 
 function Table({ view, send, token, live }: { view: RoomView; send: Send; token: string; live: boolean }) {
   const [picked, setPicked] = useState<string | null>(null);
@@ -101,10 +101,16 @@ function Table({ view, send, token, live }: { view: RoomView; send: Send; token:
   const showNotes = view.me.isGm && picked === 'notes';
   const char = view.characters.find((c) => c.id === picked) ?? view.characters.find((c) => c.ownerId === view.me.id) ?? view.characters[0];
 
-  /** Sends a check with the "next roll" settings, then clears them. Hidden stays on. */
+  /** On phones, a roll made from the sheet switches to the Dice tab to show the result. */
+  const sendFromSheet: Send = async (action) => {
+    const ack = await send(action);
+    if (ack.ok && action.type.startsWith('roll.')) setTab('dice');
+    return ack;
+  };
+  /** Sends a check with the "next roll" settings, then clears them. Hidden and distance stay. */
   const roll = async (make: (o: RollOptions) => Action) => {
-    const ack = await send(make(next));
-    if (ack.ok) setNext((n) => ({ ...CLEAR, hidden: n.hidden }));
+    const ack = await sendFromSheet(make(next));
+    if (ack.ok) setNext((n) => ({ ...CLEAR, hidden: n.hidden, distance: n.distance }));
   };
   const copy = async (what: string, url: string) => {
     try { await navigator.clipboard.writeText(url); setCopied(what); setTimeout(() => setCopied(''), 2500); }
@@ -127,7 +133,7 @@ function Table({ view, send, token, live }: { view: RoomView; send: Send; token:
         onSelect={(id) => { setPicked(id); setTab('sheet'); }} />
       <main className="sheet">
         {showNotes ? <GmNotes text={view.gmNotes} send={send} />
-          : char ? <Sheet key={char.id} c={char} view={view} send={send} roll={roll} hidden={next.hidden} />
+          : char ? <Sheet key={char.id} c={char} view={view} send={sendFromSheet} roll={roll} hidden={next.hidden} />
           : <div className="empty"><h2>No character yet</h2><p>Name one under Crew to get a blank sheet.</p></div>}
       </main>
       <Dice view={view} send={send} next={next} setNext={setNext} char={char} />

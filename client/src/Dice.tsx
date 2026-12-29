@@ -11,6 +11,13 @@ export function Dice({ view, send, next, setNext, char }: {
   const end = useRef<HTMLDivElement>(null);
   const last = view.log.at(-1)?.id;
   useEffect(() => { if (end.current) end.current.scrollTop = end.current.scrollHeight; }, [last]);
+  // On phones the log is hidden behind a tab. Show the newest roll when it appears.
+  useEffect(() => {
+    const log = end.current!;
+    const seen = new ResizeObserver(() => { log.scrollTop = log.scrollHeight; });
+    seen.observe(log);
+    return () => seen.disconnect();
+  }, []);
   const free = (e: string) => send({ type: 'roll.free', expr: e, hidden: next.hidden });
 
   return (
@@ -20,6 +27,7 @@ export function Dice({ view, send, next, setNext, char }: {
         {view.log.length === 0 && <p className="muted">Rolls show up here for everyone. Pick a skill or weapon on a sheet to start.</p>}
         {view.log.map((e) => (
           <Entry key={e.id} e={e}>
+            {e.autofire && <button className="primary" onClick={() => send({ type: 'roll.autofireDamage', logId: e.id })}>Roll damage ×{e.autofire.multiplier}</button>}
             {e.kind === 'damage' && view.characters.length > 0 && (applying === e.id
               ? <Apply e={e} view={view} send={send} onClose={() => setApplying(null)} />
               : <button className="quiet" onClick={() => setApplying(e.id)}>Apply damage…</button>)}
@@ -31,8 +39,10 @@ export function Dice({ view, send, next, setNext, char }: {
         <NumField label="Modifier" min={-50} max={50} value={next.mod} onSave={(mod) => setNext({ ...next, mod })} />
         <NumField label={char ? `LUCK (${char.luck} left)` : 'LUCK'} max={char?.luck ?? 0} value={next.luck} onSave={(luck) => setNext({ ...next, luck })} />
         <label>DV
-          <input className="num" inputMode="numeric" placeholder="none" value={next.dv ?? ''}
-            onChange={(e) => { const n = parseInt(e.target.value, 10); setNext({ ...next, dv: Number.isNaN(n) ? null : Math.min(99, Math.abs(n)) }); }} />
+          <input className="num" inputMode="numeric" placeholder="from distance" title="For a dodge, enter the defender's Evasion total" value={next.dv ?? ''} onChange={(e) => setNext({ ...next, dv: whole(e.target.value, 99) })} />
+        </label>
+        <label>Distance (m)
+          <input className="num" inputMode="numeric" placeholder="none" value={next.distance ?? ''} onChange={(e) => setNext({ ...next, distance: whole(e.target.value, 9999) })} />
         </label>
         {view.me.isGm && <label className="tick"><input type="checkbox" checked={next.hidden} onChange={(e) => setNext({ ...next, hidden: e.target.checked })} />Hide my rolls from players</label>}
       </fieldset>
@@ -44,6 +54,8 @@ export function Dice({ view, send, next, setNext, char }: {
     </aside>
   );
 }
+
+const whole = (text: string, max: number) => { const n = parseInt(text, 10); return Number.isNaN(n) ? null : Math.min(max, Math.abs(n)); };
 
 function Entry({ e, children }: { e: LogEntry; children?: React.ReactNode }) {
   return (

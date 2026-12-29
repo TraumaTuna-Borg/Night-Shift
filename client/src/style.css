@@ -71,8 +71,8 @@ label > input, label > select, label > textarea { color: var(--text); font-size:
 .players .away { color: var(--muted); }
 
 .sheet { overflow-y: auto; padding: 18px 22px 40px; container-type: inline-size; }
-.sheet-inner { max-width: 1020px; margin: 0 auto; display: grid; gap: 28px; }
-.sheet-inner > section:not(.identity, .vitals, .notes) { display: grid; gap: 10px; }
+.sheet-inner { max-width: 1020px; margin: 0 auto; display: grid; grid-template-columns: minmax(0, 1fr); gap: 28px; }
+.sheet-inner > section:not(.identity, .vitals, .notes) { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
 .sheet-inner > .danger { justify-self: start; }
 .empty { display: grid; gap: 6px; place-content: center; height: 100%; text-align: center; }
 .identity { display: flex; flex-wrap: wrap; gap: 10px; align-items: end; }
@@ -95,8 +95,13 @@ label > input, label > select, label > textarea { color: var(--text); font-size:
 .stat .num { font: 600 21px var(--display); text-align: center; border-radius: 0 0 4px 4px; border-top: 0; padding: 5px 0; }
 .stat small { display: block; min-height: 18px; color: var(--coral); }
 .weapon { display: flex; flex-wrap: wrap; gap: 8px; align-items: end; padding-bottom: 12px; border-bottom: 1px solid var(--line); }
-.weapon > label { width: 76px; } .weapon > label:has(select) { width: 140px; } .weapon-name { flex: 1 1 160px; }
+.weapon > label { width: 76px; } .weapon > label:last-of-type { width: 104px; } .weapon > label:has(select) { width: 140px; } .weapon-name { flex: 1 1 160px; }
 .find { width: 180px; }
+.ranges { flex: 1 1 100%; overflow-x: auto; }
+.ranges table { border-collapse: collapse; font-size: 13px; font-variant-numeric: tabular-nums; }
+.ranges th, .ranges td { padding: 1px 12px 1px 0; text-align: left; white-space: nowrap; font-weight: 400; } .ranges th { color: var(--muted); }
+.injury { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; padding-bottom: 10px; border-bottom: 1px solid var(--line); }
+.injury .who { flex: 1 1 260px; } .injury b { color: var(--coral); } .injury.fixed .who, .injury.fixed b { color: var(--muted); }
 .skills { columns: 270px; column-gap: 26px; }
 .group { break-inside: avoid; margin-bottom: 16px; } .group h3 { margin-bottom: 4px; }
 .group:has(> :nth-child(12)) { break-inside: auto; }
@@ -119,7 +124,7 @@ label > input, label > select, label > textarea { color: var(--text); font-size:
 .entry-dice { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; font-size: 13px; white-space: pre-wrap; }
 .die { min-width: 23px; height: 23px; padding: 0 4px; display: grid; place-items: center; background: var(--raise); border-radius: 4px; font-weight: 600; }
 .entry .quiet { padding: 0; min-height: 26px; color: var(--mint); }
-.next { border: 0; display: grid; grid-template-columns: 1fr 1.25fr 1fr; gap: 8px; } .next .tick { grid-column: 1 / -1; }
+.next { border: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 8px; } .next .tick { grid-column: 1 / -1; }
 .next legend { font: 600 14px var(--display); margin-bottom: 4px; }
 .apply { display: grid; grid-template-columns: 1.5fr 1fr 1fr; gap: 8px; width: 100%; } .apply .tick, .apply .buttons { grid-column: 1 / -1; }
 .toast { position: fixed; left: 50%; bottom: 64px; transform: translateX(-50%); max-width: calc(100vw - 32px); background: var(--coral); color: #24100c; font-weight: 600; padding: 10px 16px; border-radius: 6px; z-index: 5; }

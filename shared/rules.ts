@@ -1,10 +1,36 @@
+import { INJURIES, RANGES, type Injury } from './combat.ts';
 import { SKILLS, STATS, type Stat } from './data.ts';
 import type { Armor, Character } from './types.ts';
 
 /** Returns an integer from 1 to `sides`. Injected so tests can fix the dice. */
 export type Die = (sides: number) => number;
 
-type Vital = Pick<Character, 'stats' | 'hp' | 'humanity' | 'armorPenalty'>;
+type Vital = Pick<Character, 'stats' | 'hp' | 'humanity' | 'armorPenalty' | 'critInjuries'>;
+type Hurt = Pick<Character, 'critInjuries'>;
+
+/** Injuries still in effect. A quick fix suspends one. */
+export const activeInjuries = (c: Hurt): Injury[] =>
+  c.critInjuries.filter((x) => !x.quickFixed).flatMap((x) => INJURIES.find((i) => i.key === x.key) ?? []);
+const sum = (c: Hurt, k: 'all' | 'move' | 'ranged' | 'melee' | 'death') => activeInjuries(c).reduce((n, i) => n + (i[k] ?? 0), 0);
+export const injuryPenalty = (c: Hurt) => sum(c, 'all');
+export const deathSavePenalty = (c: Hurt & Pick<Character, 'deathPenalty'>) => c.deathPenalty + sum(c, 'death');
+
+/** Extra penalty for attacks with a given skill. Thrown weapons use Athletics and count as ranged. */
+export function attackPenalty(c: Hurt, skillId: string): number {
+  const ranged = skillId === 'athletics' || SKILLS.some((s) => s.id === skillId && s.group === 'Ranged Weapon');
+  return sum(c, ranged ? 'ranged' : 'melee');
+}
+
+/** 2d6 on the injury table, rolling again for anything they already have. */
+export function rollInjury(c: Hurt, location: 'head' | 'body', die: Die): { injury: Injury; roll: number } | null {
+  const open = INJURIES.filter((i) => i.location === location && !c.critInjuries.some((x) => x.key === i.key));
+  if (!open.length) return null;
+  for (;;) {
+    const roll = die(6) + die(6);
+    const injury = open.find((i) => i.roll === roll);
+    if (injury) return { injury, roll };
+  }
+}
 
 export const maxHp = (stats: Record<Stat, number>) => 10 + 5 * Math.ceil((stats.BODY + stats.WILL) / 2);
 export const woundThreshold = (stats: Record<Stat, number>) => Math.ceil(maxHp(stats) / 2);
@@ -20,12 +46,15 @@ export function woundPenalty(c: Pick<Character, 'stats' | 'hp'>): number {
   return s === 'Mortally wounded' ? 4 : s === 'Seriously wounded' ? 2 : 0;
 }
 
-/** Stat after armor penalty, humanity loss and mortal wounds. */
+/** Stat after armor penalty, humanity loss, injuries and mortal wounds. */
 export function effectiveStat(c: Vital, stat: Stat): number {
   let v = c.stats[stat];
   if (stat === 'EMP') v = Math.max(0, Math.min(v, Math.floor(c.humanity / 10)));
   if (stat === 'REF' || stat === 'DEX' || stat === 'MOVE') v = Math.max(0, v - c.armorPenalty);
-  if (stat === 'MOVE' && c.hp < 1) v = Math.max(1, v - 6);
+  if (stat === 'MOVE') {
+    const loss = (c.hp < 1 ? 6 : 0) - sum(c, 'move');
+    if (loss > 0) v = Math.max(1, v - loss);
+  }
   return v;
 }
 
@@ -63,11 +92,11 @@ export interface DamageOutcome { hp: number; armor: Armor; hpLost: number; throu
  * armor and hit location don't change. Anyone already mortally wounded takes a
  * critical injury from any damage, and their death saves get harder.
  */
-export function applyDamage(c: Pick<Character, 'hp' | 'head' | 'body' | 'deathPenalty'>, total: number, sixes: number, o: DamageOptions): DamageOutcome {
+export function applyDamage(c: Pick<Character, 'hp' | 'head' | 'body' | 'deathPenalty' | 'critInjuries'>, total: number, sixes: number, o: DamageOptions): DamageOutcome {
   const armor = c[o.location];
   const sp = o.halfArmor ? Math.ceil(armor.sp / 2) : armor.sp;
   const past = Math.max(0, total - sp);
-  const through = past * (o.location === 'head' ? 2 : 1);
+  const through = past * (o.location === 'body' ? 1 : activeInjuries(c).some((i) => i.key === 'cracked-skull') ? 3 : 2);
   const ablated = past > 0 ? Math.min(armor.sp, o.ablate) : 0;
   const mortal = c.hp < 1;
   const critical = sixes >= 2 || (mortal && through > 0);
@@ -104,11 +133,16 @@ export function rollExpression(expr: string, die: Die): { dice: number[]; total:
   return { dice, total };
 }
 
+/** Fills in fields added since a character was saved. */
+export function upgradeCharacter(c: Character): Character {
+  return { ...c, critInjuries: c.critInjuries ?? [], weapons: c.weapons.map((w) => ({ ...w, range: w.range ?? '', autofire: w.autofire ?? 0 })) };
+}
+
 export function newCharacter(id: string, ownerId: string | null, kind: 'pc' | 'npc', name: string): Character {
   const stats = Object.fromEntries(STATS.map((s) => [s, 5])) as Record<Stat, number>;
   return {
     id, ownerId, kind, name, role: '', roleRank: kind === 'pc' ? 4 : 0, stats, skills: {}, customSkills: [],
-    hp: maxHp(stats), luck: stats.LUCK, humanity: 50, humanityMax: 50, deathPenalty: 0, injuries: '',
+    hp: maxHp(stats), luck: stats.LUCK, humanity: 50, humanityMax: 50, deathPenalty: 0, critInjuries: [], injuries: '',
     head: { name: '', sp: 0, maxSp: 0 }, body: { name: '', sp: 0, maxSp: 0 }, armorPenalty: 0,
     weapons: [], cyberware: [], gear: '', notes: '', money: 0, ip: 0,
   };
@@ -117,7 +151,7 @@ export function newCharacter(id: string, ownerId: string | null, kind: 'pc' | 'n
 /** A fresh copy: same sheet, but healed, reloaded and with its armor repaired. */
 export function freshCopy(c: Character, id: string, name: string): Character {
   return {
-    ...structuredClone(c), id, name, hp: maxHp(c.stats), luck: c.stats.LUCK, deathPenalty: 0, injuries: '',
+    ...structuredClone(c), id, name, hp: maxHp(c.stats), luck: c.stats.LUCK, deathPenalty: 0, critInjuries: [], injuries: '',
     head: { ...c.head, sp: c.head.maxSp }, body: { ...c.body, sp: c.body.maxSp },
     weapons: c.weapons.map((w) => ({ ...w, ammo: w.mag > 0 ? w.mag : w.ammo })),
   };
@@ -171,6 +205,7 @@ export function patchCharacter(c: Character, raw: unknown): Character {
     return { name: str(a.name, 80, old.name), maxSp, sp: Math.min(sp, maxSp) };
   };
 
+  const hp = has('hp') ? int(p.hp, -200, newMax, c.hp) : c.hp === oldMax ? newMax : Math.min(c.hp, newMax);
   return {
     ...c,
     name: str(p.name, 60, c.name).trim() || c.name,
@@ -180,11 +215,13 @@ export function patchCharacter(c: Character, raw: unknown): Character {
     customSkills: rows(p.customSkills, c.customSkills, (r) => ({
       id: str(r.id, 40), name: str(r.name, 60), stat: isStat(r.stat) ? r.stat : 'INT', level: int(r.level, 0, 20, 0),
     })),
-    hp: has('hp') ? int(p.hp, -200, newMax, c.hp) : c.hp === oldMax ? newMax : Math.min(c.hp, newMax),
+    hp,
     luck: has('luck') ? int(p.luck, 0, stats.LUCK, c.luck) : c.luck === c.stats.LUCK ? stats.LUCK : Math.min(c.luck, stats.LUCK),
     humanityMax,
     humanity: Math.min(humanityMax, int(p.humanity, -200, 200, c.humanity + empDelta)),
-    deathPenalty: int(p.deathPenalty, 0, 20, c.deathPenalty),
+    deathPenalty: int(p.deathPenalty, 0, 20, c.hp < 1 && hp >= 1 ? 0 : c.deathPenalty), // stabilized
+    critInjuries: rows(p.critInjuries, c.critInjuries, (r) => ({ id: str(r.id, 40), key: str(r.key, 40), quickFixed: r.quickFixed === true }))
+      .filter((x, i, all) => INJURIES.some((d) => d.key === x.key) && all.findIndex((y) => y.key === x.key) === i),
     injuries: str(p.injuries, 2000, c.injuries),
     head: armor(p.head, c.head),
     body: armor(p.body, c.body),
@@ -192,6 +229,7 @@ export function patchCharacter(c: Character, raw: unknown): Character {
     weapons: rows(p.weapons, c.weapons, (r) => ({
       id: str(r.id, 40), name: str(r.name, 80), skill: str(r.skill, 60, 'handgun'), dice: int(r.dice, 1, 20, 1),
       rof: int(r.rof, 0, 10, 1), ammo: int(r.ammo, 0, 999, 0), mag: int(r.mag, 0, 999, 0), notes: str(r.notes, 300),
+      range: RANGES.some((x) => x.id === r.range) ? (r.range as string) : '', autofire: int(r.autofire, 0, 10, 0),
     })),
     cyberware: rows(p.cyberware, c.cyberware, (r) => ({
       id: str(r.id, 40), name: str(r.name, 80), summary: str(r.summary, 300), humanityLoss: int(r.humanityLoss, 0, 99, 0),

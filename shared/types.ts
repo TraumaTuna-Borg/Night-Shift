@@ -1,7 +1,13 @@
 import type { Stat } from './data.ts';
 
 export interface Armor { name: string; sp: number; maxSp: number }
-export interface Weapon { id: string; name: string; skill: string; dice: number; rof: number; ammo: number; mag: number; notes: string }
+export interface Weapon { id: string; name: string; skill: string; dice: number; rof: number; ammo: number; mag: number; notes: string;
+  /** A RANGES id, or empty to type DVs by hand. */
+  range: string;
+  /** Highest autofire multiplier. 0 means no autofire. */
+  autofire: number;
+}
+export interface CritInjury { id: string; key: string; quickFixed: boolean }
 export interface Cyberware { id: string; name: string; summary: string; humanityLoss: number }
 export interface CustomSkill { id: string; name: string; stat: Stat; level: number }
 
@@ -20,6 +26,7 @@ export interface Character {
   humanity: number;
   humanityMax: number;
   deathPenalty: number;
+  critInjuries: CritInjury[];
   injuries: string;
   head: Armor;
   body: Armor;
@@ -50,6 +57,8 @@ export interface LogEntry {
   hidden: boolean;
   npc: boolean;
   sixes: number;
+  /** An autofire hit whose damage hasn't been rolled. Only its owner and the GM see this. */
+  autofire?: { charId: string; weapon: string; multiplier: number };
 }
 
 export interface TrackerEntry { charId: string; name: string; init: number; tiebreak: number }
@@ -70,7 +79,7 @@ export interface RoomView {
   gmNotes: string;
 }
 
-export interface RollOptions { mod?: number; luck?: number; dv?: number | null; hidden?: boolean }
+export interface RollOptions { mod?: number; luck?: number; dv?: number | null; hidden?: boolean; distance?: number | null }
 
 /** Every message a client can send. The server decides all dice results. */
 export type Action =
@@ -89,7 +98,8 @@ export type Action =
   | { type: 'char.refreshLuck'; id: string }
   | ({ type: 'roll.skill'; id: string; skill: string } & RollOptions)
   | ({ type: 'roll.stat'; id: string; stat: Stat } & RollOptions)
-  | ({ type: 'roll.attack'; id: string; weaponId: string } & RollOptions)
+  | ({ type: 'roll.attack'; id: string; weaponId: string; autofire?: boolean } & RollOptions)
+  | { type: 'roll.autofireDamage'; logId: string }
   | { type: 'roll.damage'; id: string; weaponId: string; hidden?: boolean }
   | { type: 'roll.free'; expr: string; hidden?: boolean }
   | { type: 'roll.death'; id: string; hidden?: boolean }
@@ -99,7 +109,7 @@ export type Action =
   | { type: 'tracker.remove'; charId: string }
   | { type: 'tracker.clear' };
 
-export type RowList = 'weapons' | 'cyberware' | 'customSkills';
-export type RowPatch = Partial<Omit<Weapon, 'id'>> | Partial<Omit<Cyberware, 'id'>> | Partial<Omit<CustomSkill, 'id'>>;
+export type RowList = 'weapons' | 'cyberware' | 'customSkills' | 'critInjuries';
+export type RowPatch = Partial<Omit<Weapon, 'id'>> | Partial<Omit<Cyberware, 'id'>> | Partial<Omit<CustomSkill, 'id'>> | Partial<Omit<CritInjury, 'id'>>;
 
 export type Ack = { ok: true; id?: string } | { ok: false; error: string };
